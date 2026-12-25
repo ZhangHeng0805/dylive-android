@@ -11,28 +11,55 @@ import okhttp3.Request
  * 支持四种写法：
  *  1. 纯房间号：232551178364
  *  2. 直播间链接：https://live.douyin.com/232551178364（带查询参数也行）
- *  3. 分享短链：https://v.douyin.com/xxxxxx/ —— 跟一次 302，从最终地址里取房间号
+ *  3. 分享短链：https://v.douyin.com/xxxxxx/
  *  4. App 分享口令（一整段中文夹着短链）：「7- #直播 某某的直播间 https://v.douyin.com/xxx …」
+ *
+ * 短链有个坑：v.douyin.com 会 302 到移动分享页
+ * `webcast.amemv.com/douyin/webcast/reflow/<内部room_id>`，那串 19 位数字是 room_id，
+ * **不是** 直播间号 web_rid，页面上也搜不到 web_rid。所以还要拿 room_id 问一次
+ * reflow/info 接口把 web_rid 换回来（游客态即可，见 [webRidOfRoom]）。
  */
 object RoomInput {
+
+    sealed interface Result {
+        data class Ok(val rid: String) : Result
+        data class Fail(val msg: String) : Result
+    }
 
     private val urlRe = Regex("""https?://[^\s"'<>，。、；！？）】」【《》]+""", RegexOption.IGNORE_CASE)
 
     /** live.douyin.com/123456789 —— 唯一可信的房间号来源 */
     private val liveRidRe = Regex("""live\.douyin\.com/(\d{6,20})""", RegexOption.IGNORE_CASE)
 
-    /** 页面/接口里偶尔会直接带 web_rid 字段 */
+    /** 接口/页面里偶尔会直接带 web_rid 字段 */
     private val webRidFieldRe = Regex("""web_?rid["'\s:=]+(\d{6,20})""", RegexOption.IGNORE_CASE)
+
+    /** 移动分享页里的内部 room_id（19 位），不能当房间号用 */
+    private val reflowIdRe = Regex("""reflow/(\d{10,25})""", RegexOption.IGNORE_CASE)
+    private val roomIdParamRe = Regex("""[?&]room_id=(\d{10,25})""", RegexOption.IGNORE_CASE)
+
+    /** 作品（视频/图文）分享页：不是直播间，单独提示 */
+    private val videoShareRe =
+        Regex("""(iesdouyin\.com/share/video|douyin\.com/video/|/share/slide)""", RegexOption.IGNORE_CASE)
 
     private val bareRidRe = Regex("""^\d{6,20}$""")
 
-    /** 返回解析出的房间号；认不出来返回 null（由界面提示用户换一种写法） */
-    suspend fun parse(raw: String): String? = withContext(Dispatchers.IO) {
+    private const val TIP =
+        "没认出直播间号。可以直接填纯数字房间号；或在抖音直播间点「分享 → 复制链接」，把整段口令粘进来"
+
+    /** 只要房间号，失败返回 null（老的调用方用这个） */
+    suspend fun parse(raw: String): String? = when (val r = parseDetailed(raw)) {
+        is Result.Ok -> r.rid
+        is Result.Fail -> null
+    }
+
+    /** 解析并带上失败原因，界面可以直接显示 */
+    suspend fun parseDetailed(raw: String): Result = withContext(Dispatchers.IO) {
         val text = raw.trim()
-        if (text.isEmpty()) return@withContext null
+        if (text.isEmpty()) return@withContext Result.Fail("请先填直播间号，或者粘贴直播间链接、分享口令")
 
         // 1) 纯数字
-        if (bareRidRe.matches(text)) return@withContext text
+        if (bareRidRe.matches(text)) return@withContext Result.Ok(text)
 
         // 2) 口令里抠链接：优先挑抖音域名的，避免抓到别的 App 的链接
         val urls = urlRe.findAll(text).map { it.value.trimEnd('.', ',', '，', '。', ')', '）') }.toList()
@@ -40,18 +67,18 @@ object RoomInput {
 
         if (url == null) {
             // 没链接：可能是「看看这个 live.douyin.com/123456789」这类文字
-            liveRidRe.find(text)?.let { return@withContext it.groupValues[1] }
-            return@withContext null
+            liveRidRe.find(text)?.let { return@withContext Result.Ok(it.groupValues[1]) }
+            return@withContext Result.Fail(TIP)
         }
 
         // 3) 已经是直播间链接
-        liveRidRe.find(url)?.let { return@withContext it.groupValues[1] }
+        liveRidRe.find(url)?.let { return@withContext Result.Ok(it.groupValues[1]) }
 
-        // 4) 短链 / 别的抖音链接：跟一次重定向，再从最终地址或页面里找
+        // 4) 短链 / 别的抖音链接：跟重定向，再从最终地址、页面、reflow 接口里找
         resolveLink(url)
     }
 
-    private fun resolveLink(url: String): String? {
+    private fun resolveLink(url: String): Result {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", DouyinResolver.UA)
@@ -62,13 +89,66 @@ object RoomInput {
         return try {
             Http.client.newCall(req).execute().use { resp ->
                 val finalUrl = resp.request.url.toString()
-                liveRidRe.find(finalUrl)?.let { return it.groupValues[1] }
-                webRidFieldRe.find(finalUrl)?.let { return it.groupValues[1] }
-                // 落到 H5 详情页时，房间号常常写在页面脚本里；只看前 256KB，避免整页拖下来
-                val body = (resp.body?.string().orEmpty()).take(256 * 1024)
-                liveRidRe.find(body)?.let { return it.groupValues[1] }
-                webRidFieldRe.find(body)?.let { return it.groupValues[1] }
-                null
+                liveRidRe.find(finalUrl)?.let { return Result.Ok(it.groupValues[1]) }
+                webRidFieldRe.find(finalUrl)?.let { return Result.Ok(it.groupValues[1]) }
+
+                // 落到 H5 页时房间号常写在脚本里；只看前 256KB，避免整页拖下来
+                val body = resp.body?.string().orEmpty()
+                    .let { if (it.length > 256 * 1024) it.take(256 * 1024) else it }
+                liveRidRe.find(body)?.let { return Result.Ok(it.groupValues[1]) }
+                webRidFieldRe.find(body)?.let { return Result.Ok(it.groupValues[1]) }
+
+                // 移动分享页：地址里只有内部 room_id，页面上没有 room_id → web_rid 的对照，
+                // 只能再请求一次 reflow/info 拿真正的直播间号
+                val roomId = reflowIdRe.find(finalUrl)?.groupValues?.get(1)
+                    ?: roomIdParamRe.find(finalUrl)?.groupValues?.get(1)
+                    ?: reflowIdRe.find(body)?.groupValues?.get(1)
+                if (roomId != null) {
+                    webRidOfRoom(roomId)?.let { return Result.Ok(it) }
+                    return Result.Fail(
+                        "这个分享链接能打开，但换不到直播间号（房间可能已关播或已删除）。" +
+                            "可以在抖音进到直播间后，用浏览器打开一次，复制 live.douyin.com/ 后面那串数字"
+                    )
+                }
+
+                if (videoShareRe.containsMatchIn(finalUrl)) {
+                    return Result.Fail("这是抖音作品（视频/图文）的分享链接，不是直播间。请在直播间里点「分享 → 复制链接」再粘贴")
+                }
+
+                // 失效/残缺的短链会被抖音直接甩到首页（实测 302 → https://www.douyin.com/）
+                val endUrl = resp.request.url
+                if (endUrl.host.lowercase() == "www.douyin.com" && endUrl.encodedPath.length <= 1) {
+                    return Result.Fail("短链跳到了抖音首页，说明这段链接已失效或者复制不完整。重新复制一次，或直接填数字房间号")
+                }
+
+                Result.Fail(TIP)
+            }
+        } catch (e: Exception) {
+            Result.Fail(
+                "链接打不开（${e.javaClass.simpleName}）。检查网络后重试，" +
+                    "或直接把 live.douyin.com/ 后面那串数字填进来"
+            )
+        }
+    }
+
+    /**
+     * 用移动分享页里的内部 room_id 换真正的直播间号 web_rid。
+     * reflow/info 是游客态接口：room_id 有效时返回里带 `"web_rid":"971054279946"`，
+     * 无效时只有 `{"status_code":10011}`，所以拿不到数字就当失败。
+     */
+    private fun webRidOfRoom(roomId: String): String? {
+        val u = "https://webcast.amemv.com/webcast/room/reflow/info/" +
+            "?type_id=0&live_id=1&version_code=99.99.99&app_id=1128&room_id=$roomId"
+        val req = Request.Builder()
+            .url(u)
+            .header("User-Agent", DouyinResolver.UA)
+            .header("Accept", "application/json, text/plain, */*")
+            .get()
+            .build()
+        return try {
+            Http.client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                webRidFieldRe.find(body)?.groupValues?.get(1)
             }
         } catch (e: Exception) {
             null

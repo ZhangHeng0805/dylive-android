@@ -85,6 +85,8 @@ fun HomeScreen() {
     // 输入框里放原始内容（房间号 / 链接 / 分享口令都行），提交时再解析成房间号
     var draftInput by remember { mutableStateOf("") }
     var parsing by remember { mutableStateOf(false) }
+    // 解析失败（短链失效、作品链接、网络不通）具体原因，直接显示在对话框里
+    var parseError by remember { mutableStateOf("") }
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -191,6 +193,7 @@ fun HomeScreen() {
                         PrimaryButton("＋ 新增直播监听", Modifier.fillMaxWidth()) {
                             // 已有房间号就预填，方便改成别的直播间
                             draftInput = rid
+                            parseError = ""
                             showAdd = true
                         }
                     }
@@ -255,6 +258,7 @@ fun HomeScreen() {
                     onStartMonitor = {
                         if (rid.isBlank()) {
                             draftInput = ""
+                            parseError = ""
                             showAdd = true
                         } else {
                             Prefs.webRid = rid
@@ -265,6 +269,7 @@ fun HomeScreen() {
                     onToggleRecord = {
                         if (rid.isBlank()) {
                             draftInput = ""
+                            parseError = ""
                             showAdd = true
                         } else {
                             Prefs.webRid = rid
@@ -340,7 +345,10 @@ fun HomeScreen() {
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = draftInput,
-                        onValueChange = { draftInput = it.take(600) },
+                        onValueChange = {
+                            draftInput = it.take(600)
+                            parseError = ""
+                        },
                         label = { Text("直播间号 / 链接 / 分享口令") },
                         placeholder = { Text("232551178364") },
                         minLines = 2,
@@ -351,6 +359,10 @@ fun HomeScreen() {
                         Spacer(Modifier.height(8.dp))
                         Text("正在解析链接…", fontSize = 10.sp, color = Panel.Primary)
                     }
+                    if (parseError.isNotBlank() && !parsing) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(parseError, fontSize = 10.sp, color = Panel.Danger)
+                    }
                 }
             },
             confirmButton = {
@@ -359,21 +371,25 @@ fun HomeScreen() {
                         val input = draftInput.trim()
                         scope.launch {
                             parsing = true
-                            val id = RoomInput.parse(input)
+                            parseError = ""
+                            val r = RoomInput.parseDetailed(input)
                             parsing = false
-                            if (id == null) {
-                                Toast.makeText(
-                                    ctx,
-                                    "没认出直播间号：请直接填数字，或在浏览器打开链接后复制 live.douyin.com/ 后面那串数字",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                rid = id
-                                Prefs.webRid = id
-                                draftInput = ""
-                                showAdd = false
-                                AppState.log("新增监听：$id")
-                                MonitorService.start(ctx)
+                            when (r) {
+                                is RoomInput.Result.Fail -> {
+                                    parseError = r.msg
+                                    Toast.makeText(ctx, r.msg, Toast.LENGTH_LONG).show()
+                                }
+
+                                is RoomInput.Result.Ok -> {
+                                    val id = r.rid
+                                    rid = id
+                                    Prefs.webRid = id
+                                    draftInput = ""
+                                    parseError = ""
+                                    showAdd = false
+                                    AppState.log("新增监听：$id")
+                                    MonitorService.start(ctx)
+                                }
                             }
                         }
                     },
