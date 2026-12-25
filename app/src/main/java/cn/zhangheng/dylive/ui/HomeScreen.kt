@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -87,6 +88,8 @@ fun HomeScreen() {
     var parsing by remember { mutableStateOf(false) }
     // 解析失败（短链失效、作品链接、网络不通）具体原因，直接显示在对话框里
     var parseError by remember { mutableStateOf("") }
+    // 运行日志默认折叠，点标题展开；状态放这儿，滚出屏幕也不丢
+    var logsOpen by remember { mutableStateOf(false) }
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -295,15 +298,17 @@ fun HomeScreen() {
             }
 
             // ---------------- 运行日志 ----------------
+            // 默认折叠，只露标题 + 条数；展开后是固定高度的小窗口，内部自己滚，默认停最新一条
             item {
-                val shown = logs.takeLast(6)
                 PanelCard {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { logsOpen = !logsOpen }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 "运行日志",
                                 fontSize = 12.sp,
@@ -312,20 +317,52 @@ fun HomeScreen() {
                             )
                             Spacer(Modifier.weight(1f))
                             Text("${logs.size} 条", fontSize = 9.sp, color = Panel.Muted)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (logsOpen) "▾" else "▸",
+                                fontSize = 10.sp,
+                                color = Panel.Muted
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        if (shown.isEmpty()) {
-                            Text("暂无日志", fontSize = 10.sp, color = Panel.Muted)
-                        } else {
-                            shown.forEach { line ->
+
+                        if (logsOpen) {
+                            HorizontalDivider(color = Panel.Line)
+                            if (logs.isEmpty()) {
                                 Text(
-                                    line,
+                                    "暂无日志",
                                     fontSize = 10.sp,
-                                    color = Panel.Sub,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(vertical = 2.dp)
+                                    color = Panel.Muted,
+                                    modifier = Modifier.padding(12.dp)
                                 )
+                            } else {
+                                val listState = rememberLazyListState()
+                                // 展开、来新日志都贴到底部（日志是旧的在上、新的在下）
+                                LaunchedEffect(logsOpen, logs.size) {
+                                    listState.scrollToItem(logs.lastIndex)
+                                }
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(172.dp)
+                                ) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        items(logs.size) { i ->
+                                            Text(
+                                                logs[i],
+                                                fontSize = 10.sp,
+                                                color = Panel.Sub,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
