@@ -69,6 +69,17 @@ object AppState {
     /** 当前监听的房间号 */
     val webRid = MutableStateFlow("")
 
+    /**
+     * 最近监听记录（对话框里点一条切台）。
+     * 写盘统一走 Prefs.pushRecent / clearRecent，写完调 [syncRecents] 回写这里，
+     * 服务补到昵称时界面上的列表不用重开对话框就能刷成真名。
+     */
+    val recents = MutableStateFlow<List<Prefs.RecentRoom>>(emptyList())
+
+    fun syncRecents() {
+        recents.value = Prefs.recentRooms()
+    }
+
     /** 监听日志落地点：服务里挂上去，AppState.log 会顺手写进 xxx监听.log */
     @Volatile
     var fileSink: ((String) -> Unit)? = null

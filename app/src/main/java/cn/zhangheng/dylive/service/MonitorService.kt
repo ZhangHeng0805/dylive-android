@@ -374,9 +374,7 @@ class MonitorService : Service() {
                     // 昵称/标题拿到就记下来，下次开监听/开录制先显示缓存，不用干等接口
                     Prefs.saveRoomInfo(rid, r.nickName, r.title)
                     // 顺手把「最近监听」里的主播名补上（此前可能只记了房间号）
-                    if (Prefs.recentRooms().firstOrNull { it.rid == rid }?.nick != r.nickName) {
-                        Prefs.pushRecent(rid, r.nickName)
-                    }
+                    syncRecentNick(rid, r.nickName)
                     updateNotification()
                 }
                 AppState.online.value = r.userCount.ifBlank { "-" }
@@ -431,6 +429,8 @@ class MonitorService : Service() {
                     AppState.nickName.value = r.nickName
                     // 未开播也要缓存主播名：接口只在 data.user 里给，拿到了就记下来
                     Prefs.saveRoomInfo(rid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(rid) })
+                    // 未开播也得把「最近监听」里的昵称补上，否则刚加进来的记录一直显示「未识别主播」
+                    syncRecentNick(rid, r.nickName)
                 }
                 // 未开播时接口也会带上一场的标题，这里不写进界面：卡片该显示「当前未开播」
                 if (failCount == 1 || failCount % 10 == 0) {
@@ -578,6 +578,17 @@ class MonitorService : Service() {
 
     /** 开监听/开录制时先把上次缓存的主播名、标题、头像铺上，接口回来再刷新 */
     private fun restoreRoomInfo(rid: String) = RoomCache.restoreIntoState(rid)
+
+    /**
+     * 把「最近监听」里这条记录的昵称补成真名。
+     * 开播/未开播两条分支都要调：刚加进来的记录最初只有房间号，接口一给出昵称就得刷掉「未识别主播」。
+     */
+    private fun syncRecentNick(rid: String, nick: String) {
+        if (nick.isBlank()) return
+        if (Prefs.recentRooms().firstOrNull { it.rid == rid }?.nick != nick) {
+            Prefs.pushRecent(rid, nick)
+        }
+    }
 
     /** 直播间封面也放内存，未开录时界面照样有图，和 PC 面板一致 */
     private fun loadCoverImage(url: String, key: String) {

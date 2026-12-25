@@ -146,5 +146,13 @@ object Prefs {
             })
         }
         sp.edit().putString("recent_rooms", arr.toString()).apply()
+        // 服务里补昵称、界面里换台都会走这里，顺手回写内存态，对话框里的「最近监听」能实时刷新
+        AppState.syncRecents()
+    }
+
+    /** 清空最近监听记录（对话框里「清空」按钮） */
+    fun clearRecent() {
+        sp.edit().putString("recent_rooms", "").apply()
+        AppState.syncRecents()
     }
 }

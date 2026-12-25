@@ -124,6 +124,8 @@ fun HomeScreen() {
     val avatar by AppState.avatar.collectAsState()
     val curRid by AppState.webRid.collectAsState()
     val pollSec by AppState.pollSec.collectAsState()
+    // 最近监听记录走 AppState，服务补到昵称、清空记录都能实时反映到对话框
+    val recents by AppState.recents.collectAsState()
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
@@ -138,6 +140,11 @@ fun HomeScreen() {
         AppState.pollSec.value = Prefs.pollSec
         // 上次识别过的主播名/头像先铺上，别让卡片空着
         RoomCache.restoreIntoState(Prefs.webRid)
+    }
+
+    // 打开「新增监听」对话框时重读一次最近记录，保证看到的是最新的昵称
+    LaunchedEffect(showAdd) {
+        AppState.syncRecents()
     }
 
     val statusText = when {
@@ -388,8 +395,7 @@ fun HomeScreen() {
     }
 
     if (showAdd) {
-        // 对话框每次打开都重新读一次最近监听（块退出后 remember 会重建）
-        val recents = remember { Prefs.recentRooms() }
+        // 最近监听来自 AppState.recents：服务补到昵称、点「清空」都会实时刷新列表
         // 本版只监听一个直播间：已有房间时「新增」其实是替换，必须在对话框里讲清楚
         val hasRoom = Prefs.webRid.isNotBlank() || rid.isNotBlank()
         val curLabel = nick.ifBlank { Prefs.webRid }.ifBlank { rid }.ifBlank { "当前直播间" }
@@ -463,6 +469,23 @@ fun HomeScreen() {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text("点一条直接填入", fontSize = 9.sp, color = Panel.Muted)
+                            Spacer(Modifier.weight(1f))
+                            val count = recents.size
+                            Box(
+                                modifier = Modifier
+                                    .height(22.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, Panel.Line, RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        Prefs.clearRecent()
+                                        Toast.makeText(ctx, "已清空 $count 条最近监听记录", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("清空记录", fontSize = 9.sp, color = Panel.Muted)
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         Column(
@@ -486,7 +509,8 @@ fun HomeScreen() {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        r.nick.ifBlank { "未识别主播" },
+                                        // 记录里没昵称时退回房间缓存里的名字（识别过一次就有了），最后才显示「未识别主播」
+                                        r.nick.ifBlank { Prefs.cachedNick(r.rid) }.ifBlank { "未识别主播" },
                                         fontSize = 11.sp,
                                         color = Panel.Text,
                                         maxLines = 1,
