@@ -1022,7 +1022,8 @@ class MonitorService : Service() {
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                // 不指定 category：MIUI 会把 category=event 的通知归到自己那套"活动提醒"里，
+                // 反而更不容易弹横幅，这里交给系统按普通高优先级通知处理。
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 // 不要 setDefaults(DEFAULT_ALL)：铃声由渠道按系统策略播，
                 // 再叠一层默认值会和渠道重复，也会触发 NotificationVibratorHelper 异常。
