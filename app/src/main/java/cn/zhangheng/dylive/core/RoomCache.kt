@@ -36,8 +36,8 @@ object RoomCache {
      */
     fun restoreIntoState(rid: String) {
         if (rid.isBlank()) return
-        val nick = Prefs.cachedNick(rid)
-        if (nick.isNotBlank()) AppState.nickName.value = nick
-        avatar(rid)?.let { AppState.avatar.value = it }
+        // 换房间时缓存里没有对应信息就清空，否则卡片会一直挂着上一个主播的名字和头像
+        AppState.nickName.value = Prefs.cachedNick(rid)
+        AppState.avatar.value = avatar(rid)
     }
 }
