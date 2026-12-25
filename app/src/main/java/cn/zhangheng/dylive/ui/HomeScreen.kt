@@ -682,11 +682,24 @@ private fun RoomCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
+                        // 文案跟着状态走：没点监听就说「未开启监听」，别把「没在监听」说成「主播没开播」
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("当前未开播", fontSize = 11.sp, color = Color(0xFFB9BFCC))
+                            Text(
+                                when {
+                                    living -> "正在直播"
+                                    monitoring -> "当前未开播"
+                                    else -> "未开启监听"
+                                },
+                                fontSize = 11.sp,
+                                color = Color(0xFFB9BFCC)
+                            )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                if (monitoring) "等待主播开播，封面自动刷新" else "开始监听后自动获取封面",
+                                when {
+                                    living -> "正在获取直播间封面"
+                                    monitoring -> "等待主播开播，封面自动刷新"
+                                    else -> "点「开始监听」后自动获取封面"
+                                },
                                 fontSize = 9.sp,
                                 color = Color(0xFF7E8598)
                             )
@@ -697,7 +710,13 @@ private fun RoomCard(
                 Spacer(Modifier.height(10.dp))
 
                 Text(
-                    title.ifBlank { if (living) "直播中" else "当前未开播" },
+                    title.ifBlank {
+                        when {
+                            living -> "直播中"
+                            monitoring -> "当前未开播"
+                            else -> "未开启监听"
+                        }
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = Panel.Text,
