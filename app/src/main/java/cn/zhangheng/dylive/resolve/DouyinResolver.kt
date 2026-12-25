@@ -13,7 +13,12 @@ data class ResolveResult(
     val living: Boolean,
     val nickName: String = "",
     val title: String = "",
+    /** 当前在线：优先取 stats.user_count_str（具体人数，如「263」），退回房间级的「400+」 */
     val userCount: String = "",
+    /** 总观看（累计看过），接口给的就是「32.3万」这种展示值，原样透传 */
+    val totalUser: String = "",
+    /** 点赞数，原始数字；界面按 PC 端 formatNumber 的口径格式化 */
+    val likeCount: Long = 0L,
     val streams: List<StreamOption> = emptyList(),
     val error: String? = null,
     /** true = 网络/接口类失败，值得退避重试；false = 确定未开播或房间号有误，重试没意义 */
@@ -127,7 +132,14 @@ object DouyinResolver {
         val owner = room.optJSONObject("owner") ?: user
         val nick = owner?.optString("nickname", "").orEmpty()
             .ifBlank { user?.optString("nickname", "").orEmpty() }
-        val users = room.optString("user_count_str", "")
+        // 统计口径与 PC 端 DouYinDataService 一致：
+        // 在线 = stats.user_count_str（具体人数；房间级 user_count_str 是「400+」这种模糊值，只做兜底）
+        // 总观看 = stats.total_user_str，点赞 = room.like_count
+        val stats = room.optJSONObject("stats")
+        val users = stats?.optString("user_count_str", "").orEmpty()
+            .ifBlank { room.optString("user_count_str", "") }
+        val totalUser = stats?.optString("total_user_str", "").orEmpty()
+        val likes = room.optLong("like_count", 0L)
         // 封面：cover.url_list[0]，取不到就空着（不影响录制）
         val cover = room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty()
         val avatar = avatarOf(owner) ?: avatarOf(user).orEmpty()
@@ -182,6 +194,8 @@ object DouyinResolver {
             nickName = nick,
             title = title,
             userCount = users,
+            totalUser = totalUser,
+            likeCount = likes,
             streams = sorted,
             coverUrl = cover,
             avatarUrl = avatar

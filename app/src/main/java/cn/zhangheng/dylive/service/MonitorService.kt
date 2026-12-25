@@ -372,14 +372,18 @@ class MonitorService : Service() {
                     Prefs.saveRoomInfo(rid, r.nickName, r.title)
                     updateNotification()
                 }
-                if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
+                AppState.online.value = r.userCount.ifBlank { "-" }
+                AppState.totalUser.value = r.totalUser
+                AppState.likes.value = r.likeCount
                 AppState.living.value = true
                 AppState.quality.value = Quality.zh(r.streams.first().quality)
                 if (!liveLogged) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的；开录后会被录制开始时间覆盖
                     AppState.startAt.value = System.currentTimeMillis()
+                    // 日志格式沿用 PC 端：在线人数：x，点赞数：y，总观看人数：z（MonitorDataTableGenerate 直接按这个正则吃日志）
                     AppState.log(
-                        "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
+                        "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ " +
+                            "在线人数：${r.userCount}，点赞数：${r.likeCount}，总观看人数：${r.totalUser}"
                     )
                     liveLogged = true
                     // 刚探测到开播：发一次开播提醒（铃声/震动按设置），之后同一场不再重复提醒
@@ -456,6 +460,8 @@ class MonitorService : Service() {
         AppState.title.value = title
         AppState.coverUrl.value = first?.coverUrl.orEmpty()
         AppState.online.value = first?.userCount?.ifBlank { "-" } ?: "-"
+        AppState.totalUser.value = first?.totalUser.orEmpty()
+        AppState.likes.value = first?.likeCount ?: 0L
 
         // 监听.log 表头：与 PC 端一致（首行【主播】 - 标题，随后各档流地址）
         quietly {

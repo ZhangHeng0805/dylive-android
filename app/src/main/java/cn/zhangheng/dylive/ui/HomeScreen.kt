@@ -103,6 +103,8 @@ fun HomeScreen() {
     val nick by AppState.nickName.collectAsState()
     val title by AppState.title.collectAsState()
     val online by AppState.online.collectAsState()
+    val totalUser by AppState.totalUser.collectAsState()
+    val likes by AppState.likes.collectAsState()
     val startAt by AppState.startAt.collectAsState()
     val coverPath by AppState.coverPath.collectAsState()
     val cover by AppState.cover.collectAsState()
@@ -241,6 +243,8 @@ fun HomeScreen() {
                     rid = curRid.ifBlank { rid },
                     title = title,
                     online = online,
+                    totalUser = totalUser,
+                    likes = likes,
                     living = living,
                     recording = recording,
                     recordWanted = recordWanted,
@@ -532,6 +536,8 @@ private fun RoomCard(
     rid: String,
     title: String,
     online: String,
+    totalUser: String,
+    likes: Long,
     living: Boolean,
     recording: Boolean,
     recordWanted: Boolean,
@@ -701,10 +707,15 @@ private fun RoomCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // 指标：PC 的两行四列（label 上、值下）
+                // 指标：PC 的「开始时间 / 当前在线 / 总观看 / 点赞数」+ 本机录制相关的清晰度、监控状态
                 Row {
                     Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
-                    Metric("当前在线", if (online.isBlank() || online.trim() == "-") "—" else online, Modifier.weight(1f))
+                    Metric("当前在线", fmtCount(online), Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    Metric("总观看", if (totalUser.isBlank()) "—" else fmtCount(totalUser), Modifier.weight(1f))
+                    Metric("点赞数", if (likes > 0) fmtCount(likes) else "—", Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(6.dp))
                 Row {
@@ -839,6 +850,23 @@ private fun RoomCard(
 
 private fun timeText(ms: Long): String =
     SimpleDateFormat("MM-dd HH:mm:ss", Locale.CHINA).format(Date(ms))
+
+/** 人数格式与 PC 端 formatNumber 一致：≥100万→x.x百万，≥1万→x.x万，≥1000→千分位，其余原数 */
+private fun fmtCount(n: Long): String = when {
+    n >= 1_000_000 -> "%.1f百万".format(n / 1_000_000.0)
+    n >= 10_000 -> "%.1f万".format(n / 10_000.0)
+    n >= 1_000 -> "%,d".format(n)
+    else -> n.toString()
+}
+
+/** 接口给的展示值（「263」「32.3万」）：带单位的原样保留，纯数字才走同一套格式化 */
+private fun fmtCount(s: String): String {
+    val t = s.trim()
+    if (t.isEmpty() || t == "-") return "—"
+    if (t.contains("万")) return t
+    val n = t.replace(",", "").toLongOrNull() ?: return t
+    return fmtCount(n)
+}
 
 private fun durationText(ms: Long): String {
     val total = ms / 1000

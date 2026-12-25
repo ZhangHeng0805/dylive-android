@@ -55,6 +55,12 @@ object AppState {
     /** 直播间封面：同样只在内存显示；录制时另一份 jpg 落到场次目录（coverPath） */
     val cover = MutableStateFlow<Bitmap?>(null)
     val online = MutableStateFlow("-")
+
+    /** 总观看（累计看过），接口给「32.3万」这种展示值，原样显示 */
+    val totalUser = MutableStateFlow("")
+
+    /** 点赞数原始数字，界面按 PC 端 formatNumber 口径格式化成「5.4万」 */
+    val likes = MutableStateFlow(0L)
     val startAt = MutableStateFlow(0L)
 
     /** 当前监听的房间号 */
@@ -97,6 +103,8 @@ object AppState {
         aRouteFailed.value = false
         title.value = ""
         online.value = "-"
+        totalUser.value = ""
+        likes.value = 0L
         quality.value = "-"
         spec.value = StreamSpec()
         startAt.value = 0L
