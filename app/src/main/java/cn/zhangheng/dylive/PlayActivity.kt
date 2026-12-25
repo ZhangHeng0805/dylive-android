@@ -1,7 +1,9 @@
 package cn.zhangheng.dylive
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -63,6 +67,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -142,6 +147,9 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     var fullscreen by remember { mutableStateOf(false) }
     /** 旋转会重建 TextureView 的 surface，中间给个「旋转中」提示，避免看到残留错位画面 */
     var rotating by remember { mutableStateOf(false) }
+    /** 原始视频像素宽高（来自播放器 VideoSize），画框一律按它算比例，绝不拉伸 */
+    var videoW by remember { mutableStateOf(0) }
+    var videoH by remember { mutableStateOf(0) }
     var texture by remember { mutableStateOf<android.view.TextureView?>(null) }
 
     /** 实时流规格：分辨率/帧率/编码从播放器 Format 取，帧率用真实渲染帧数统计，码率用实际下载字节算 */
@@ -250,6 +258,14 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 playing = isPlaying
             }
 
+            // 原始视频宽高：画框尺寸全靠它，保证旋转/铺满都不拉伸
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoW = videoSize.width
+                    videoH = videoSize.height
+                }
+            }
+
             override fun onPlayerError(e: PlaybackException) {
                 buffering = false
                 // 换档时偶发解码器没释放干净：自动重建一次，不打断观看
@@ -342,17 +358,25 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             // 先按「适应/铺满」把视频比例装进逻辑画布，旋转 90/270 时画布宽高互换再绕中心转，转完正好铺满屏幕
             BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                 val turned = rotation == 90 || rotation == 270
-                val canvasW = if (turned) maxHeight else maxWidth
-                val canvasH = if (turned) maxWidth else maxHeight
+                // 画布永远等于屏幕可用区：旋转只是绕画布中心转，不去改画布尺寸，否则转完会被裁掉
+                val canvasW = maxWidth
+                val canvasH = maxHeight
                 val density = LocalDensity.current
-                val vw = if (spec.width > 0) spec.width.toFloat() else 16f
-                val vh = if (spec.height > 0) spec.height.toFloat() else 9f
+                // 原始比例优先用播放器的 VideoSize（即时），拿不到才退到规格里的宽高
+                val vw0 = if (videoW > 0 && videoH > 0) videoW else spec.width
+                val vh0 = if (videoW > 0 && videoH > 0) videoH else spec.height
+                // 还没识别出视频尺寸时先按 16:9 占位，避免除零；一旦拿到真实尺寸会立刻重排
+                val vw = if (vw0 > 0) vw0.toFloat() else 16f
+                val vh = if (vh0 > 0) vh0.toFloat() else 9f
                 val canvasPxW = with(density) { canvasW.toPx() }
                 val canvasPxH = with(density) { canvasH.toPx() }
+                // 转 90/270 后视觉宽高互换，所以比例要按「互换后的框」装屏幕，才有原始比例不拉伸又不被裁
                 val fit = if (fillMode) {
-                    maxOf(canvasPxW / vw, canvasPxH / vh)
+                    if (turned) maxOf(canvasPxW / vh, canvasPxH / vw)
+                    else maxOf(canvasPxW / vw, canvasPxH / vh)
                 } else {
-                    minOf(canvasPxW / vw, canvasPxH / vh)
+                    if (turned) minOf(canvasPxW / vh, canvasPxH / vw)
+                    else minOf(canvasPxW / vw, canvasPxH / vh)
                 }
                 val frameW = with(density) { (vw * fit).toDp() }
                 val frameH = with(density) { (vh * fit).toDp() }
@@ -372,7 +396,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                                 texture = this
                             }
                         },
-                        modifier = Modifier.width(frameW).height(frameH)
+                        // 用 requiredWidth/Height：转 90° 时画面要比画布宽，普通 width/height 会被父约束压回去
+                        modifier = Modifier.requiredWidth(frameW).requiredHeight(frameH)
                     )
                 }
             }
@@ -484,6 +509,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         .clickable {
                             fullscreen = false
                             showBar = true
+                            (ctx as? Activity)?.requestedOrientation =
+                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         }
                 ) {
                     Text(
@@ -629,8 +656,20 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         }
                         Spacer(Modifier.width(6.dp))
                         ControlButton("全屏") {
+                            // 全屏靠屏幕方向适配画面，先把手动旋转归零，免得横屏后画面侧躺
+                            if (rotation != 0) {
+                                rotation = 0
+                                rotating = true
+                            }
                             fullscreen = true
                             showBar = false
+                            // 横屏视频进全屏就把屏幕转成横屏，画面才够大；竖屏视频保持竖屏
+                            val portraitVideo = videoW > 0 && videoH > videoW
+                            (ctx as? Activity)?.requestedOrientation = if (portraitVideo) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
                         }
                     }
                 }
