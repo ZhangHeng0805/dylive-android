@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.os.SystemClock
@@ -266,19 +267,30 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             Toast.makeText(ctx, "画面还没出来，稍等一下再截", Toast.LENGTH_SHORT).show()
             return
         }
-        // 固定按流的原始分辨率出图（如标清 960×720、蓝光 1920×1440），
-        // 这样截图尺寸不随「旋转/铺满/屏幕宽高」变化，和顶部规格行对得上
+        // 先按流的原始分辨率取一帧（如标清 960×720、蓝光 1920×1440），
+        // 这样底图尺寸不随铺满/屏幕宽高变化，和顶部规格行对得上
         val outW = if (videoW > 0) videoW else tv.width
         val outH = if (videoH > 0) videoH else tv.height
-        val bmp = try {
+        val raw = try {
             tv.getBitmap(outW, outH)
         } catch (e: Exception) {
             null
         }
-        if (bmp == null) {
+        if (raw == null) {
             Toast.makeText(ctx, "截帧失败：取不到画面", Toast.LENGTH_SHORT).show()
             return
         }
+        // 截图跟随当前看到的角度：画面转了 90/270 就把图也转过去，尺寸同步互换（宽高对调）
+        val deg = ((rotation % 360) + 360) % 360
+        val bmp = if (deg == 0) raw else try {
+            Bitmap.createBitmap(
+                raw, 0, 0, raw.width, raw.height,
+                Matrix().apply { postRotate(deg.toFloat()) }, true
+            )
+        } catch (e: Exception) {
+            raw
+        }
+        if (bmp !== raw) raw.recycle()
         val at = System.currentTimeMillis()
         val nickName = AppState.nickName.value
         scope.launch(Dispatchers.IO) {
