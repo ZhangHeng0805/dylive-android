@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -293,9 +294,16 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 false
             }
             bmp.recycle()
+            // 直接 File 写 Download 不会进媒体库，必须让扫描器登记一次，系统相册才看得到
+            if (ok) {
+                try {
+                    MediaScannerConnection.scanFile(ctx, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
+                } catch (_: Exception) {
+                }
+            }
             withContext(Dispatchers.Main) {
                 if (ok) {
-                    Toast.makeText(ctx, "已保存：$name", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "已保存到相册「Download/【星曦向荣】…」，文件：$name", Toast.LENGTH_LONG).show()
                     AppState.log("截帧：$name（${dir.absolutePath}）")
                 } else {
                     Toast.makeText(ctx, "截帧保存失败", Toast.LENGTH_SHORT).show()
