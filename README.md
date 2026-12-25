@@ -4,17 +4,17 @@
 
 桌面图标叫「直播监听工具」，App 内页头是「星曦向荣直播监听面板」，与 PC 端保持一致。
 
-PC 端（Windows 版）开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
+PC 端开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
 
-| 项 | 值 |
-|---|---|
-| 包名 | `cn.zhangheng.dylive` |
-| 版本 | 1.0.0（versionCode 1） |
-| 系统要求 | Android 10 及以上（minSdk 29 / targetSdk 36 / compileSdk 36） |
-| 技术栈 | Kotlin 2.5.0 + Jetpack Compose（Material 3）+ OkHttp 4.12 + Media3 1.9.5 |
-| 工具链 | AGP 9.5.3 / Gradle 9.9.4 / buildTools 36.1.0 / Java 17 字节码（编译用 Android Studio 自带 jbr） |
+| 项      | 值                                        |
+| ------ | ---------------------------------------- |
+| 包名     | `cn.zhangheng.dylive`                    |
+| 版本     | 1.0.0（versionCode 1）                     |
+| 系统要求   | Android 10 及以上（minSdk 29 / targetSdk 36 / compileSdk 36） |
+| 技术栈    | Kotlin 2.5.0 + Jetpack Compose（Material 3）+ OkHttp 4.12 + Media3 1.9.5 |
+| 工具链    | AGP 9.5.3 / Gradle 9.9.4 / buildTools 36.1.0 / Java 17 字节码（编译用 Android Studio 自带 jbr） |
 | PC 端仓库 | <https://github.com/ZhangHeng0805/LiveMonitoringRecording> |
-| 作者 | 星曦向荣 · zhangheng_0805@163.com |
+| 作者     | 星曦向荣 · zhangheng_0805@163.com            |
 
 ---
 
@@ -145,16 +145,16 @@ A 路取流失败时，卡片上会额外出现「兜底取流（A 路取不到�
 
 ## 六、设置项
 
-| 分组 | 项 | 说明 |
-|---|---|---|
-| 监听刷新 | 刷新频率 | 默认 **60 秒**，范围 **30～3600 秒**。开播后也按这个节奏刷新在线/点赞；改完下一轮生效，不用重启监听 |
-| 开播 / 下播提醒 | 开播提醒 / 下播提醒 | 分别开关；自己点「停止监听」不算下播 |
-| | 铃声 / 震动 | 都关掉时只留一条静音通知 |
-| | 发送测试提醒 | 5 秒后发一条，用来验证系统是否允许弹窗/响铃/震动 |
-| 录制分段 | 单段时长 / 单段大小 | 默认 **60 分钟 / 500MB**，下限 1、**不设上限**；改完从下一段生效 |
-| 存储 | 录像保存位置 | 显示当前根目录与授权状态；可重新授权、打开归档目录 |
-| 后台运行 | 电池优化 / 应用通知设置 | 直达系统页，把本应用加入白名单 |
-| 关于 | 应用 / 版本 / 作者邮箱 / 当前房间 | 版本 1.0.0；点作者邮箱直接调起邮件应用写信 |
+| 分组        | 项                     | 说明                                       |
+| --------- | --------------------- | ---------------------------------------- |
+| 监听刷新      | 刷新频率                  | 默认 **60 秒**，范围 **30～3600 秒**。开播后也按这个节奏刷新在线/点赞；改完下一轮生效，不用重启监听 |
+| 开播 / 下播提醒 | 开播提醒 / 下播提醒           | 分别开关；自己点「停止监听」不算下播                       |
+|           | 铃声 / 震动               | 都关掉时只留一条静音通知                             |
+|           | 发送测试提醒                | 5 秒后发一条，用来验证系统是否允许弹窗/响铃/震动               |
+| 录制分段      | 单段时长 / 单段大小           | 默认 **60 分钟 / 500MB**，下限 1、**不设上限**；改完从下一段生效 |
+| 存储        | 录像保存位置                | 显示当前根目录与授权状态；可重新授权、打开归档目录                |
+| 后台运行      | 电池优化 / 应用通知设置         | 直达系统页，把本应用加入白名单                          |
+| 关于        | 应用 / 版本 / 作者邮箱 / 当前房间 | 版本 1.0.0；点作者邮箱直接调起邮件应用写信                 |
 
 ---
 
@@ -168,9 +168,9 @@ A 路取流失败时，卡片上会额外出现「兜底取流（A 路取不到�
 
 ### 7.2 取流
 
-| 路径 | 做法 |
-|---|---|
-| A 路（主） | 访问 `live.douyin.com` 拿 `ttwid` cookie（落盘复用），再请求 `webcast/room/web/enter` 取 `flv_pull_url`，按 `FULL_HD1 > HD1 > SD1 > SD2 > LD1 > LD2 > ORIGIN` 排序，flv 优先、m3u8 次之 |
+| 路径      | 做法                                       |
+| ------- | ---------------------------------------- |
+| A 路（主）  | 访问 `live.douyin.com` 拿 `ttwid` cookie（落盘复用），再请求 `webcast/room/web/enter` 取 `flv_pull_url`，按 `FULL_HD1 > HD1 > SD1 > SD2 > LD1 > LD2 > ORIGIN` 排序，flv 优先、m3u8 次之 |
 | B 路（兜底） | 只在 A 路失败时露出入口：打开真实 WebView 加载直播间，拦截页面自己发出的 flv 请求；页面上可以切清晰度，点「用这个流开录」时再问一次接口按能拿到的最高档取流，抓到即交回服务使用 |
 
 明文 `http://pull-*.douyinliving.com` 会被 targetSdk 28+ 拦掉，已用 `network_security_config.xml` 放行。
@@ -194,15 +194,15 @@ A 路取流失败时，卡片上会额外出现「兜底取流（A 路取不到�
 
 ## 八、权限
 
-| 权限 | 用途 |
-|---|---|
-| `INTERNET` / `ACCESS_NETWORK_STATE` | 取流、轮询接口、断网检测 |
-| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` | 后台长时间监听录制 |
-| `POST_NOTIFICATIONS` | 常驻通知、开播下播提醒（Android 13+ 需手动允许） |
-| `WAKE_LOCK` / `VIBRATE` | 锁屏续录、提醒震动 |
-| `MANAGE_EXTERNAL_STORAGE` | 录像写公共 Download（不给则退回私有目录） |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 引导加入电池白名单 |
-| `<queries>` 抖音包名 | 「进入直播间」需要能看见抖音客户端 |
+| 权限                                       | 用途                             |
+| ---------------------------------------- | ------------------------------ |
+| `INTERNET` / `ACCESS_NETWORK_STATE`      | 取流、轮询接口、断网检测                   |
+| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE` | 后台长时间监听录制                      |
+| `POST_NOTIFICATIONS`                     | 常驻通知、开播下播提醒（Android 13+ 需手动允许） |
+| `WAKE_LOCK` / `VIBRATE`                  | 锁屏续录、提醒震动                      |
+| `MANAGE_EXTERNAL_STORAGE`                | 录像写公共 Download（不给则退回私有目录）      |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`   | 引导加入电池白名单                      |
+| `<queries>` 抖音包名                         | 「进入直播间」需要能看见抖音客户端              |
 
 自用侧载，不上应用商店，因此 `MANAGE_EXTERNAL_STORAGE` 不受商店政策限制。
 
@@ -238,9 +238,9 @@ $env:JAVA_HOME = 'E:\Program Files\Android\Android Studio\jbr'
 
 ## 十一、实测记录
 
-| 日期 | 设备 | 结论 |
-|---|---|---|
-| 2026-12-25 | 小米 PadPro（Android 11 / API 30） | A 路取地址、后台续录、锁屏续录、断流自愈、mp4 可播全部通过 |
+| 日期         | 设备                                   | 结论                                       |
+| ---------- | ------------------------------------ | ---------------------------------------- |
+| 2026-12-25 | 小米 PadPro（Android 11 / API 30）       | A 路取地址、后台续录、锁屏续录、断流自愈、mp4 可播全部通过         |
 | 2026-12-25 | Redmi K70 Ultra（Android 17 / API 37） | 编译 0 告警；封片产物用 ffmpeg 与系统播放器都能正常播放；通知栏文案稳定；纯享播放（清晰度上拉选择、旋转、全屏、截帧）逐项验证通过 |
 
 已验证的关键事实：`live.douyin.com/webcast/room/web/enter/` 与 `/webcast/feed/` 在游客态纯 HTTP 即可返回 200 + 正常 JSON，**不需要 a_bogus 签名**；但抖音随时可能收紧，日志里保留了 `status_code=`、`HTTP 4xx`、`无 data` 这类探针字样，被挡时直接走「兜底取流」。
