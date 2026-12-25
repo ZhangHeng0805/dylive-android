@@ -48,4 +48,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 纯享播放：ExoPlayer 直接播 flv/m3u8 直播流（对齐 PC 端 FLV 播放器）
+    implementation("androidx.media3:media3-exoplayer:1.9.5")
+    implementation("androidx.media3:media3-exoplayer-hls:1.9.5")
+    implementation("androidx.media3:media3-ui:1.9.5")
 }

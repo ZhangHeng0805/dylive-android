@@ -31,6 +31,11 @@ object Prefs {
         get() = sp.getString("archive_tree", "") ?: ""
         set(v) = sp.edit().putString("archive_tree", v).apply()
 
+    /** 纯享播放上次选的清晰度档位代码（FULL_HD1/HD1/…），下次进来沿用 */
+    var playQuality: String
+        get() = sp.getString("play_quality", "") ?: ""
+        set(v) = sp.edit().putString("play_quality", v).apply()
+
     // ------------------------------------------------------------ 房间信息缓存
     // 头像/昵称只是给界面看的，不进归档；但缓存一份，下次开监听/开录制能立刻显示
 

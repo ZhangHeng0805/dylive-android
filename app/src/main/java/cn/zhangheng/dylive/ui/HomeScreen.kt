@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.ArchiveActivity
+import cn.zhangheng.dylive.PlayActivity
 import cn.zhangheng.dylive.WebFallbackActivity
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
@@ -248,6 +249,9 @@ fun HomeScreen() {
                     onOpenDir = {
                         ctx.startActivity(Intent(ctx, ArchiveActivity::class.java))
                     },
+                    onPurePlay = {
+                        ctx.startActivity(PlayActivity.intent(ctx, curRid.ifBlank { rid }))
+                    },
                     aRouteFailed = aRouteFailed,
                     onFallback = {
                         ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
@@ -387,6 +391,7 @@ private fun RoomCard(
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
     onOpenDir: () -> Unit,
+    onPurePlay: () -> Unit,
     aRouteFailed: Boolean,
     onFallback: () -> Unit
 ) {
@@ -617,6 +622,14 @@ private fun RoomCard(
                         fontSize = 12.sp,
                         color = Color(0xFFB45309)
                     )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // 纯享播放：与 PC 端一致，只在直播中露出，直接播纯视频流、可按清晰度切换
+            if (living) {
+                OutlinedButton(onClick = onPurePlay, modifier = Modifier.fillMaxWidth()) {
+                    Text("纯享播放", fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(8.dp))
             }
