@@ -18,12 +18,13 @@ data class StreamSpec(
     val isEmpty: Boolean
         get() = width <= 0 && fps <= 0 && videoCodec.isBlank() && kbps <= 0
 
-    /** 一行给界面看：「1280x720 · 30fps · H.264 High · 2.6Mbps · AAC 44.1kHz 立体声」 */
+    /** 一行给界面看：「1280x720 · 30fps · H.264 High · 2560 kbps · AAC 44.1kHz 立体声」 */
     fun text(): String = buildList {
         if (width > 0 && height > 0) add("${width}x$height")
         if (fps > 0) add("${fps}fps")
         if (videoCodec.isNotBlank()) add(videoCodec)
-        if (kbps > 0) add(if (kbps >= 1000) "%.2fMbps".format(kbps / 1000.0) else "${kbps}kbps")
+        // 单位与 PC 端 FlvStreamRecorder.getBitrate 一致：kbps（1024 进制），显示成「6120 kbps」
+        if (kbps > 0) add("$kbps kbps")
         if (audioCodec.isNotBlank()) {
             val sr = if (sampleRate > 0) " %.1fkHz".format(sampleRate / 1000.0) else ""
             val ch = when (channels) {

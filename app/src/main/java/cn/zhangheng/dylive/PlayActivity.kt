@@ -1,7 +1,9 @@
 package cn.zhangheng.dylive
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -20,14 +22,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -126,10 +132,20 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     var playing by remember { mutableStateOf(true) }
     var showBar by remember { mutableStateOf(true) }
 
+    // 播放控制器状态
+    var volume by remember { mutableStateOf(1f) }
+    var lastVolume by remember { mutableStateOf(1f) }
+    var muted by remember { mutableStateOf(false) }
+    var fillMode by remember { mutableStateOf(false) }
+    var landscape by remember { mutableStateOf(false) }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+
     /** 实时流规格：分辨率/帧率/编码从播放器 Format 取，帧率用真实渲染帧数统计，码率用实际下载字节算 */
     var spec by remember { mutableStateOf(StreamSpec()) }
     val frameCounter = remember { longArrayOf(0) }
     val loadBytes = remember { longArrayOf(0) }
+    /** 最近 5 秒的下载字节，取平均值算码率，避免缓冲抖动让数字乱跳 */
+    val byteHistory = remember { ArrayDeque<Long>() }
 
     val nick by AppState.nickName.collectAsState()
     val title by AppState.title.collectAsState()
@@ -264,6 +280,12 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             val bytes = loadBytes[0]
             frameCounter[0] = 0
             loadBytes[0] = 0
+            if (bytes > 0) {
+                byteHistory.addLast(bytes)
+                while (byteHistory.size > 5) byteHistory.removeFirst()
+            }
+            // 与 PC 端同口径（bytes*8/(秒*1024)，单位 kbps），再用 5 秒平均压掉缓冲抖动
+            val avgBytes = if (byteHistory.isEmpty()) 0.0 else byteHistory.average()
             val v = exo.videoFormat
             val a = exo.audioFormat
             val measuredFps = Math.round(frames * 1000.0 / dt).toInt()
@@ -276,16 +298,16 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 audioCodec = if (a != null) "AAC" else "",
                 sampleRate = a?.sampleRate ?: 0,
                 channels = a?.channelCount ?: 0,
-                kbps = (bytes * 8 / dt).toInt()
+                kbps = (avgBytes * 8 / 1024).toInt()
             )
         }
     }
 
     LaunchedEffect(rid) { reload(Prefs.playQuality) }
 
-    // 控制条 8 秒自动收起来，点画面再叫出来（留够时间点清晰度）
-    LaunchedEffect(showBar, loading) {
-        if (showBar && !loading) {
+    // 控制条 8 秒自动收起来（暂停时保持显示），点画面再叫出来
+    LaunchedEffect(showBar, loading, playing) {
+        if (showBar && !loading && playing) {
             delay(8000)
             showBar = false
         }
@@ -312,6 +334,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         setShutterBackgroundColor(android.graphics.Color.BLACK)
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                         player = exo
+                        playerView = this
                     }
                 },
                 update = { it.player = exo },
@@ -351,7 +374,12 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             }
 
             // ---------------- 顶部：规格条（常驻）+ 控制栏 ----------------
-            Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xF2000000))
+            ) {
                 // 实时规格：清晰度 ｜ 分辨率 · 帧率 · 编码 · 实时码率 · 音频
                 val specText = buildString {
                     append(Quality.zh(currentCode))
@@ -370,7 +398,6 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0x99000000))
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 )
 
@@ -378,7 +405,6 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0x99000000))
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -407,47 +433,147 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (playing) "⏸" else "▶",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    if (playing) exo.pause() else exo.play()
-                                    playing = !playing
-                                }
-                                .padding(horizontal = 10.dp)
-                        )
                     }
                 }
             }
 
-            // ---------------- 底部：清晰度（中文名，按档位从高到低） ----------------
-            if (showBar && qualities.isNotEmpty()) {
+            // 暂停时画面正中给个大播放键，和常见播放器一致
+            if (!playing && error == null && !loading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x99000000))
+                        .clickable {
+                            exo.play()
+                            playing = true
+                            showBar = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("▶", color = Color.White, fontSize = 26.sp)
+                }
+            }
+
+            // ---------------- 底部：播放控制器（播放/暂停 · 音量 · 画面比例 · 旋转 · 清晰度） ----------------
+            if (showBar) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color(0x99000000))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .background(Color(0xF2000000))
+                        .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)
                 ) {
-                    Text(
-                        "清晰度 · 纯享播放（房间 ${rid}）",
-                        color = Color(0xFF9CA3AF),
-                        fontSize = 10.sp
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(qualities) { code ->
-                            QualityChip(
-                                label = Quality.zh(code),
-                                selected = code == currentCode
-                            ) {
-                                if (code != currentCode) {
-                                    val option = streams.firstOrNull { it.quality == code }
-                                    if (option != null) play(option) else reload(code)
+                    // 第一行：播放/暂停 + 音量 + 直播标识
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (playing) "❚❚" else "▶",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    if (playing) {
+                                        exo.pause()
+                                        playing = false
+                                        showBar = true
+                                    } else {
+                                        exo.play()
+                                        playing = true
+                                    }
                                 }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            if (muted || volume == 0f) "静音" else "声音",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    muted = !muted
+                                    if (muted) {
+                                        if (volume > 0f) lastVolume = volume
+                                        volume = 0f
+                                    } else {
+                                        volume = if (lastVolume > 0f) lastVolume else 1f
+                                    }
+                                    exo.volume = volume
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                        Slider(
+                            value = volume,
+                            onValueChange = { v ->
+                                volume = v
+                                if (v > 0f) {
+                                    muted = false
+                                    lastVolume = v
+                                }
+                                exo.volume = v
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color.White,
+                                inactiveTrackColor = Color(0x66FFFFFF)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x33FFFFFF))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                if (playing) "● LIVE" else "已暂停",
+                                color = if (playing) Color(0xFFFF5A5F) else Color(0xFFCBD5E1),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // 第二行：清晰度（左，可横滑）+ 画面比例 / 旋转（右）
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (qualities.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(qualities) { code ->
+                                    QualityChip(
+                                        label = Quality.zh(code),
+                                        selected = code == currentCode
+                                    ) {
+                                        if (code != currentCode) {
+                                            val option = streams.firstOrNull { it.quality == code }
+                                            if (option != null) play(option) else reload(code)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        ControlButton(if (fillMode) "铺满" else "适应") {
+                            fillMode = !fillMode
+                            playerView?.resizeMode = if (fillMode) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        ControlButton("旋转") {
+                            landscape = !landscape
+                            (ctx as? Activity)?.requestedOrientation = if (landscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             }
                         }
                     }
@@ -502,6 +628,19 @@ private fun videoCodecName(f: Format?): String {
         else -> ""
     }
     return listOf(base, profileName).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+@Composable
+private fun ControlButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x33FFFFFF))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(label, color = Color.White, fontSize = 11.sp)
+    }
 }
 
 @Composable

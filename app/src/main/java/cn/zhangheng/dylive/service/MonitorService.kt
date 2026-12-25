@@ -581,7 +581,6 @@ class MonitorService : Service() {
                         val probe = FlvProbe()
                         val buf = ByteArray(BUF_SIZE)
                         var lastSpecAt = System.currentTimeMillis()
-                        var lastSpecBytes = 0L
                         while (running && recordWanted) {
                             val n = try {
                                 input.read(buf)
@@ -593,13 +592,13 @@ class MonitorService : Service() {
                             writer.write(buf, n)
                             probe.feed(buf, n)
                             AppState.bytes.value += n.toLong()
-                            // 每秒把「分辨率/帧率/编码/码率」刷到界面；码率取最近一秒写入量，才是实时值
+                            // 每秒把「分辨率/帧率/编码/码率」刷到界面；
+                            // 码率口径与 PC 端 FlvStreamRecorder.getBitrate 完全一致：bytes*8/(秒*1024)，单位 kbps
                             val now = System.currentTimeMillis()
                             if (now - lastSpecAt >= 1000) {
-                                val dt = maxOf(1L, now - lastSpecAt)
-                                val kbps = ((writer.bytes - lastSpecBytes) * 8 / dt).toInt()
+                                val elapsed = maxOf(1L, writer.elapsedMs)
+                                val kbps = (writer.bytes * 8 / (elapsed / 1000.0 * 1024)).toInt()
                                 lastSpecAt = now
-                                lastSpecBytes = writer.bytes
                                 AppState.spec.value = probe.snapshot(kbps)
                             }
                             if (writer.bytes >= MAX_SEG_BYTES || writer.elapsedMs >= MAX_SEG_MS) {
