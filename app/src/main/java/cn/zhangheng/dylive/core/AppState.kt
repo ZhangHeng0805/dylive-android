@@ -21,6 +21,9 @@ object AppState {
     /** 是否正在监听（轮询房间状态），和"录制"是两个独立开关 */
     val monitoring = MutableStateFlow(false)
 
+    /** 未开播时的探测间隔（秒），界面上的「刷新 120s」跟着它走，设置页改完即时刷新 */
+    val pollSec = MutableStateFlow(120)
+
     /** 用户是否点了「开始录制」（可能还在等开播），和 recording（真的在写文件）区分 */
     val recordWanted = MutableStateFlow(false)
 

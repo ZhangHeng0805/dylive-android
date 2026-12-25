@@ -82,6 +82,9 @@ private fun SettingsScreen(onExit: () -> Unit) {
     // 录制分段：时长（分钟）/ 大小（MB），两条上限任一到点就封片换新文件
     var segMin by remember { mutableIntStateOf(Prefs.segMin) }
     var segMb by remember { mutableIntStateOf(Prefs.segMb) }
+    // 监听刷新间隔（秒）
+    var pollSec by remember { mutableIntStateOf(Prefs.pollSec) }
+    var pollEdit by remember { mutableStateOf(false) }
     var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
     var tick by remember { mutableIntStateOf(0) }
@@ -139,6 +142,24 @@ private fun SettingsScreen(onExit: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item { Spacer(Modifier.height(10.dp)) }
+
+            // ---------------- 监听刷新 ----------------
+            item { SectionTitle("监听刷新") }
+            item {
+                PanelCard {
+                    Column(Modifier.fillMaxWidth()) {
+                        InfoRow("刷新频率", "每 $pollSec 秒", null) { pollEdit = true }
+                        RowDivider()
+                        Text(
+                            "没开播时每隔这么久问一次抖音「开播了吗」，开播后按同样节奏刷新在线人数、点赞数等数据。" +
+                                "间隔越短越及时，但太频繁容易触发风控，建议 60 秒以上；改完下一轮等待就用新值，正在进行的监听不用重启。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
 
             // ---------------- 开播 / 下播提醒 ----------------
             item { SectionTitle("开播 / 下播提醒") }
@@ -322,6 +343,23 @@ private fun SettingsScreen(onExit: () -> Unit) {
         }
     }
 
+    // 刷新频率：10～3600 秒，改完下一轮等待就换新节奏
+    if (pollEdit) {
+        NumberDialog(
+            title = "刷新频率",
+            unit = "秒",
+            init = pollSec,
+            min = Prefs.POLL_MIN,
+            max = Prefs.POLL_MAX,
+            onDismiss = { pollEdit = false },
+            onConfirm = { v ->
+                pollSec = v
+                Prefs.pollSec = v
+                pollEdit = false
+            }
+        )
+    }
+
     // 分段数值编辑：弹出数字输入，只要求不小于下限，上限不设
     segEdit?.let { mode ->
         val isMin = mode == "min"
@@ -345,19 +383,20 @@ private fun SettingsScreen(onExit: () -> Unit) {
     }
 }
 
-/** 数字输入弹窗：只收数字，不小于下限即可确定，上限不设 */
+/** 数字输入弹窗：只收数字，落在 [min, max] 区间内才能确定；max 不传就是不设上限 */
 @Composable
 private fun NumberDialog(
     title: String,
     unit: String,
     init: Int,
     min: Int,
+    max: Int = Int.MAX_VALUE,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
     var text by remember { mutableStateOf(init.toString()) }
     val n = text.toIntOrNull()
-    val ok = n != null && n >= min
+    val ok = n != null && n >= min && n <= max
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
@@ -373,7 +412,8 @@ private fun NumberDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "最小 $min $unit，上限不设" + if (!ok && text.isNotEmpty()) "，当前值太小" else "",
+                    (if (max == Int.MAX_VALUE) "最小 $min $unit，上限不设" else "可填 $min–$max $unit") +
+                        if (!ok && text.isNotEmpty()) "，当前值不合适" else "",
                     fontSize = 9.sp,
                     color = if (!ok && text.isNotEmpty()) Panel.Danger else Panel.Muted
                 )

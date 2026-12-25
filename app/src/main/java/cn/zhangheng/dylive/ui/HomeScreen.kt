@@ -118,6 +118,7 @@ fun HomeScreen() {
     val cover by AppState.cover.collectAsState()
     val avatar by AppState.avatar.collectAsState()
     val curRid by AppState.webRid.collectAsState()
+    val pollSec by AppState.pollSec.collectAsState()
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
@@ -128,6 +129,8 @@ fun HomeScreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+        // 设置页改过的刷新间隔先在界面上生效，别等下一轮探测
+        AppState.pollSec.value = Prefs.pollSec
         // 上次识别过的主播名/头像先铺上，别让卡片空着
         RoomCache.restoreIntoState(Prefs.webRid)
     }
@@ -603,6 +606,8 @@ private fun PanelHeader(
     statusBg: Color,
     onSettings: () -> Unit
 ) {
+    // 刷新间隔在设置页可改，这里订阅着实时更新
+    val pollSec by AppState.pollSec.collectAsState()
     Column(
         Modifier
             .fillMaxWidth()
@@ -657,7 +662,7 @@ private fun PanelHeader(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "实时监控抖音直播状态与录制信息 · 每 ${Prefs.pollSec} 秒刷新",
+                    "实时监控抖音直播状态与录制信息 · 每 $pollSec 秒刷新",
                     fontSize = 9.sp,
                     color = Panel.Muted,
                     maxLines = 1,
@@ -750,6 +755,8 @@ private fun RoomCard(
 ) {
     // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
     val qText = if (quality.isBlank() || quality.trim() == "-") "—" else Quality.zh(quality)
+    // 刷新间隔在设置页可改，卡片上的「刷新 120s」跟着变
+    val pollSec by AppState.pollSec.collectAsState()
     PanelCard(Modifier.fillMaxWidth()) {
         Column {
             // PC 的直播中卡片顶部有 3px 绿色顶条
@@ -824,7 +831,7 @@ private fun RoomCard(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "刷新 ${Prefs.pollSec}s",
+                            "刷新 ${pollSec}s",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             maxLines = 1
