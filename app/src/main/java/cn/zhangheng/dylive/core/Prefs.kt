@@ -30,4 +30,18 @@ object Prefs {
     var archiveTreeUri: String
         get() = sp.getString("archive_tree", "") ?: ""
         set(v) = sp.edit().putString("archive_tree", v).apply()
+
+    // ------------------------------------------------------------ 房间信息缓存
+    // 头像/昵称只是给界面看的，不进归档；但缓存一份，下次开监听/开录制能立刻显示
+
+    fun cachedNick(rid: String): String = sp.getString("nick_$rid", "") ?: ""
+
+    fun cachedTitle(rid: String): String = sp.getString("title_$rid", "") ?: ""
+
+    fun saveRoomInfo(rid: String, nick: String, title: String) {
+        sp.edit()
+            .putString("nick_$rid", nick)
+            .putString("title_$rid", title)
+            .apply()
+    }
 }

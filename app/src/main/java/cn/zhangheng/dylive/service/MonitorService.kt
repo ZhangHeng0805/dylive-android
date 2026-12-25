@@ -21,6 +21,7 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Http
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
+import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.record.Sealer
 import cn.zhangheng.dylive.record.SegmentWriter
@@ -288,6 +289,7 @@ class MonitorService : Service() {
             if (Archive.hasAllFiles()) "归档目录：${Archive.root().absolutePath}"
             else "未开启「所有文件访问」，录像先存 ${Archive.root().absolutePath}"
         )
+        restoreRoomInfo(webRid)
 
         var failCount = 0
         var liveLogged = false
@@ -314,6 +316,10 @@ class MonitorService : Service() {
                 // 未录制时也要把主播信息刷上来，界面才和 PC 面板一样有内容
                 if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
                 if (r.title.isNotBlank()) AppState.title.value = r.title
+                if (r.nickName.isNotBlank()) {
+                    // 昵称/标题拿到就记下来，下次开监听/开录制先显示缓存，不用干等接口
+                    Prefs.saveRoomInfo(webRid, r.nickName, r.title)
+                }
                 if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
                 AppState.living.value = true
                 AppState.quality.value = Quality.zh(r.streams.first().quality)
@@ -471,7 +477,7 @@ class MonitorService : Service() {
         logFile = null
     }
 
-    /** 主播头像只放内存给界面用，不写文件、不进归档；同一房间不重复下载 */
+    /** 主播头像只放内存给界面用，不写归档；但缓存一份，下次开始监听/录制立刻有图 */
     private fun loadAvatar(url: String, key: String) {
         if (avatarKey == key && AppState.avatar.value != null) return
         avatarKey = key
@@ -481,9 +487,13 @@ class MonitorService : Service() {
                 val bytes = fetchBytes(url) ?: return@quietly
                 val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@quietly
                 AppState.avatar.value = bmp
+                RoomCache.saveAvatar(key, bytes)
             }
         }
     }
+
+    /** 开监听/开录制时先把上次缓存的主播名、标题、头像铺上，接口回来再刷新 */
+    private fun restoreRoomInfo(rid: String) = RoomCache.restoreIntoState(rid)
 
     /** 直播间封面也放内存，未开录时界面照样有图，和 PC 面板一致 */
     private fun loadCoverImage(url: String, key: String) {

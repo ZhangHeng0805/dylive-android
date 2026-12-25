@@ -64,6 +64,7 @@ import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
+import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -120,6 +121,8 @@ fun HomeScreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+        // 上次识别过的主播名/头像先铺上，别让卡片空着
+        RoomCache.restoreIntoState(Prefs.webRid)
     }
 
     Scaffold(
