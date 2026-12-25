@@ -156,9 +156,12 @@ object FlvSealer {
         val info = MediaCodec.BufferInfo()
         var buf = ByteBuffer.allocateDirect(1 shl 20)
         var shared = ByteArray(1 shl 16)
+        var logged = false
 
         DataInputStream(BufferedInputStream(FileInputStream(src), 1 shl 16)).use { ins ->
             skipHeader(ins)
+            // 录制被强杀时文件末尾一定是断的，读到哪算哪，别让整段作废
+            try {
             while (true) {
                 val type = ins.read()
                 if (type < 0) break
@@ -176,6 +179,15 @@ object FlvSealer {
                     if ((head and 0x0f) == 7 && avcType == 1 && rest > 0) {
                         if (rest > shared.size) shared = ByteArray(rest)
                         ins.readFully(shared, 0, rest)
+                        // csd 带 start code，MediaMuxer 会按 Annex-B 处理样本：给它 AVCC 会被
+                        // 当成"一个超大 NAL"再包一层长度，元数据正常但解码器出不了帧。
+                        // 这里把 4 字节长度改成 4 字节 start code，交给它转回 AVCC。
+                        if (!toAnnexB(shared, rest)) {
+                            if (!logged) {
+                                logged = true
+                                cn.zhangheng.dylive.core.AppState.log("封片跳过非 AVCC 视频帧")
+                            }
+                        } else {
                         if (rest > buf.capacity()) buf = ByteBuffer.allocateDirect(rest)
                         buf.clear()
                         buf.put(shared, 0, rest)
@@ -189,6 +201,7 @@ object FlvSealer {
                             if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         )
                         muxer.writeSampleData(vTrack, buf, info)
+                        }
                     } else {
                         skipFully(ins, rest)
                     }
@@ -213,10 +226,35 @@ object FlvSealer {
                 }
                 skipFully(ins, 4)
             }
+            } catch (_: java.io.EOFException) {
+                // 末尾被截断：已写入的样本照样封片
+            }
         }
     }
 
     // ------------------------------------------------------------------ 小工具
+
+    /**
+     * AVCC（4 字节长度 + NAL）原地改成 Annex-B（00 00 00 01 + NAL）。
+     * 长度字段与 start code 都是 4 字节，正好等长替换，不用重新分配。
+     * 不是合法 AVCC 就返回 false，让调用方丢掉这帧，免得整段坏掉。
+     */
+    private fun toAnnexB(buf: ByteArray, len: Int): Boolean {
+        var p = 0
+        while (p + 4 <= len) {
+            val n = ((buf[p].toInt() and 0xff) shl 24) or
+                ((buf[p + 1].toInt() and 0xff) shl 16) or
+                ((buf[p + 2].toInt() and 0xff) shl 8) or
+                (buf[p + 3].toInt() and 0xff)
+            if (n <= 0 || p + 4L + n > len) return false
+            buf[p] = 0
+            buf[p + 1] = 0
+            buf[p + 2] = 0
+            buf[p + 3] = 1
+            p += 4 + n
+        }
+        return p == len
+    }
 
     private fun skipHeader(ins: DataInputStream) {
         val head = ByteArray(9)

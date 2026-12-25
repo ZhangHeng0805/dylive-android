@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -518,6 +522,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
                         .background(Color(0xF2000000))
                 ) {
                     // 实时规格：清晰度 ｜ 分辨率 · 帧率 · 编码 · 实时码率 · 音频
@@ -626,6 +631,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .background(Color(0xF2000000))
+                        .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp)
                 ) {
                     // 第一行：播放/暂停 + 音量 + 直播标识
