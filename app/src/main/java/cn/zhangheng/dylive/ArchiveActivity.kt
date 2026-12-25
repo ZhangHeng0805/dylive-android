@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,14 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +48,8 @@ import androidx.core.content.FileProvider
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.ui.Panel
+import cn.zhangheng.dylive.ui.PanelCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -74,7 +76,6 @@ class ArchiveActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArchiveScreen(onExit: () -> Unit) {
     val ctx = LocalContext.current
@@ -121,28 +122,53 @@ private fun ArchiveScreen(onExit: () -> Unit) {
     val canUp = dir.absolutePath != root.absolutePath && dir.absolutePath.startsWith(root.absolutePath)
 
     Scaffold(
+        containerColor = Panel.Bg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.background(Color.White)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable {
+                                if (canUp) dir = (dir.parentFile ?: root) else onExit()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            if (canUp) "↑ 上级" else "← 返回",
+                            fontSize = 11.sp,
+                            color = Panel.Primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "直播记录 · $title",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Panel.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             dir.absolutePath,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.outline,
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                },
-                navigationIcon = {
-                    TextButton(onClick = {
-                        if (canUp) dir = (dir.parentFile ?: root) else onExit()
-                    }) { Text(if (canUp) "↑ 上级" else "← 返回", fontSize = 12.sp) }
-                },
-                actions = {
-                    TextButton(onClick = { reload++ }) { Text("刷新", fontSize = 12.sp) }
-                    TextButton(onClick = {
+                    Spacer(Modifier.width(6.dp))
+                    MiniButton("刷新") { reload++ }
+                    Spacer(Modifier.width(6.dp))
+                    MiniButton("文件管理器") {
                         val saved = Prefs.archiveTreeUri
                             .takeIf { it.isNotBlank() }
                             ?.let { runCatching { Uri.parse(it) }.getOrNull() }
@@ -150,33 +176,57 @@ private fun ArchiveScreen(onExit: () -> Unit) {
                             Toast.makeText(ctx, "请选择 Download 目录授权一次", Toast.LENGTH_LONG).show()
                             treePicker.launch(null)
                         }
-                    }) { Text("系统管理器", fontSize = 12.sp) }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
-    ) { pad ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .padding(horizontal = 8.dp)
-        ) {
-            if (entries.isEmpty()) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
-                        Text("这个目录还是空的", fontSize = 12.sp, color = Color(0xFF9CA3AF))
                     }
                 }
+                HorizontalDivider(color = Panel.Line)
             }
-            items(entries) { f ->
-                FileRow(f) {
-                    if (f.isDirectory) dir = f else openFile(ctx, f)
-                }
-                HorizontalDivider(color = Color(0xFFEDEFF3))
-            }
-            item { Spacer(Modifier.height(24.dp)) }
         }
+    ) { pad ->
+        PanelCard(
+            Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .padding(12.dp)
+        ) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (entries.isEmpty()) {
+                    item {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 60.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("这个目录还是空的", fontSize = 11.sp, color = Panel.Muted)
+                        }
+                    }
+                }
+                items(entries) { f ->
+                    FileRow(f) {
+                        if (f.isDirectory) dir = f else openFile(ctx, f)
+                    }
+                    HorizontalDivider(color = Panel.Line, modifier = Modifier.padding(start = 40.dp))
+                }
+                item { Spacer(Modifier.height(12.dp)) }
+            }
+        }
+    }
+}
+
+/** 页头里的小胶囊按钮（PC 的 .btn-sm 尺寸） */
+@Composable
+private fun MiniButton(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(Color.White)
+            .border(1.dp, Panel.Line, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 10.sp, color = Panel.Sub, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -186,28 +236,28 @@ private fun FileRow(f: File, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             if (f.isDirectory) "📁" else "🎬",
-            fontSize = 16.sp
+            fontSize = 15.sp
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 f.name,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                color = Color(0xFF1F2937)
+                color = Panel.Text
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 if (f.isDirectory) "文件夹"
                 else "${sizeText(f.length())} · ${timeText(f.lastModified())}",
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.outline
+                fontSize = 9.sp,
+                color = Panel.Muted
             )
         }
     }

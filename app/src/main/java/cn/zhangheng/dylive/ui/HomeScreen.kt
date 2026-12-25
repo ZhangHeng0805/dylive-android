@@ -10,7 +10,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,23 +26,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,7 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,10 +72,10 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 首页按 PC 端「直播监听面板」的排版走：
- * 标题栏 → 三张统计卡 → 操作条 → 房间卡片（封面 / 标题 / 指标 / 录制状态 / 保存路径 / 操作）→ 运行日志。
+ * 首页与 PC 端「直播监听面板」保持同一套视觉：
+ * 页头（图标 + 直播监听面板 + 副标题 + 状态胶囊）→ 三张统计卡 → 工具条 →
+ * 分组标题（直播房间 / 离线房间）→ 房间卡片（头像 / 封面 / 指标 / 录制状态条 / 按钮）→ 运行日志。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen() {
     val ctx = LocalContext.current
@@ -131,35 +126,33 @@ fun HomeScreen() {
         RoomCache.restoreIntoState(Prefs.webRid)
     }
 
+    val statusText = when {
+        recording -> "录制中"
+        living -> "直播中"
+        monitoring -> "监听中"
+        else -> "已停止"
+    }
+    val statusColor = when {
+        recording -> Panel.Danger
+        living -> Panel.Ok
+        monitoring -> Panel.Primary
+        else -> Panel.Muted
+    }
+    val statusBg = when {
+        recording -> Panel.SoftDanger
+        living -> Panel.SoftOk
+        monitoring -> Panel.SoftPrimary
+        else -> Panel.SoftGray
+    }
+
     Scaffold(
+        containerColor = Panel.Bg,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("星曦向荣直播监听", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text(
-                            "抖音直播间 · 纯安卓监听与录制",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                },
-                actions = {
-                    Pill(
-                        text = when {
-                            recording -> "录制中"
-                            living -> "直播中"
-                            monitoring -> "监听中"
-                            else -> "已停止"
-                        },
-                        bg = if (recording) Color(0xFFE8F7EC) else Color(0xFFF1F3F5),
-                        fg = if (recording) Color(0xFF1F9254) else Color(0xFF6B7280)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+            PanelHeader(
+                statusText = statusText,
+                statusColor = statusColor,
+                statusBg = statusBg,
+                now = now
             )
         }
     ) { pad ->
@@ -167,45 +160,91 @@ fun HomeScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .background(Color(0xFFF6F7F9))
+                .background(Panel.Bg)
                 .padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item { Spacer(Modifier.height(2.dp)) }
+            item { Spacer(Modifier.height(10.dp)) }
 
             // ---------------- 统计卡 ----------------
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatCard("监控房间", if (rid.isBlank()) "0" else "1", Modifier.weight(1f))
-                    StatCard("正在直播", if (living) "1" else "0", Modifier.weight(1f))
-                    StatCard("正在录制", if (recording) "1" else "0", Modifier.weight(1f))
+                    StatCard(
+                        "总监控房间", if (rid.isBlank()) "0" else "1", 0,
+                        Panel.Primary, Panel.SoftPrimary, Modifier.weight(1f)
+                    )
+                    StatCard(
+                        "正在直播", if (living) "1" else "0", 1,
+                        Panel.Ok, Panel.SoftOk, Modifier.weight(1f)
+                    )
+                    StatCard(
+                        "正在录制", if (recording) "1" else "0", 2,
+                        Panel.Warn, Panel.SoftWarn, Modifier.weight(1f)
+                    )
                 }
             }
 
-            // ---------------- 操作条 ----------------
+            // ---------------- 工具条 ----------------
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelCard {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = {
-                                draftRid = rid
-                                showAdd = true
-                            }
-                        ) { Text("＋ 新增直播监听", fontSize = 13.sp) }
-                        OutlinedButton(onClick = { openStorageSettings(ctx) }) {
-                            Text(
-                                if (allFiles) "存储：公共目录" else "存储权限",
-                                fontSize = 13.sp,
-                                color = if (allFiles) Color(0xFF6B7280) else Color(0xFFE0245E)
-                            )
+                        PrimaryButton(
+                            "＋ 新增直播监听",
+                            modifier = Modifier.weight(1.5f)
+                        ) {
+                            draftRid = rid
+                            showAdd = true
                         }
-                        OutlinedButton(onClick = { openBatterySettings(ctx) }) {
-                            Text("电池优化", fontSize = 13.sp)
-                        }
+                        GhostButton(
+                            text = if (allFiles) "存储：公共" else "存储权限",
+                            modifier = Modifier.weight(0.85f),
+                            fg = if (allFiles) Panel.Sub else Panel.Danger
+                        ) { openStorageSettings(ctx) }
+                        GhostButton(
+                            text = "电池",
+                            modifier = Modifier.weight(0.55f)
+                        ) { openBatterySettings(ctx) }
                     }
+                }
+            }
+
+            // ---------------- 分组标题 ----------------
+            item {
+                Row(
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (living) Panel.Ok else Panel.Muted)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (living) "直播房间" else "离线房间",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Panel.Text
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    if (living) {
+                        Tag("全部正常", Panel.Ok, Panel.SoftOk, 9)
+                    } else {
+                        Tag("等待开播", Panel.Muted, Panel.SoftGray, 9)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${if (rid.isBlank()) 0 else 1} 个房间",
+                        fontSize = 10.sp,
+                        color = Panel.Muted
+                    )
                 }
             }
 
@@ -239,7 +278,8 @@ fun HomeScreen() {
                             MonitorService.start(ctx)
                         }
                     },
-                    onStopMonitor = { MonitorService.stop(ctx) },                    onToggleRecord = {
+                    onStopMonitor = { MonitorService.stop(ctx) },
+                    onToggleRecord = {
                         if (rid.isBlank()) {
                             draftRid = ""
                             showAdd = true
@@ -264,30 +304,40 @@ fun HomeScreen() {
 
             // ---------------- 运行日志 ----------------
             item {
-                Text(
-                    "运行日志",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.padding(start = 2.dp, top = 4.dp)
-                )
-            }
-            if (logs.isEmpty()) {
-                item {
-                    Text(
-                        "暂无日志",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(start = 2.dp)
-                    )
+                val shown = logs.takeLast(6)
+                PanelCard {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "运行日志",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Panel.Text
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("${logs.size} 条", fontSize = 9.sp, color = Panel.Muted)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        if (shown.isEmpty()) {
+                            Text("暂无日志", fontSize = 10.sp, color = Panel.Muted)
+                        } else {
+                            shown.forEach { line ->
+                                Text(
+                                    line,
+                                    fontSize = 10.sp,
+                                    color = Panel.Sub,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-            items(logs) { line ->
-                Text(
-                    text = line,
-                    fontSize = 11.sp,
-                    color = Color(0xFF4B5563)
-                )
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
@@ -302,7 +352,7 @@ fun HomeScreen() {
                     Text(
                         "填抖音直播间号：浏览器打开 live.douyin.com/123456789，斜杠后面那串数字就是。",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline
+                        color = Panel.Muted
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
@@ -334,39 +384,106 @@ fun HomeScreen() {
     }
 }
 
+/** 页头：PC 左侧紫色渐变图标 + 「直播监听面板」+ 副标题，右侧状态胶囊 */
 @Composable
-private fun Pill(text: String, bg: Color, fg: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+private fun PanelHeader(statusText: String, statusColor: Color, statusBg: Color, now: Long) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Color.White)
     ) {
-        Text(text, fontSize = 11.sp, color = fg, fontWeight = FontWeight.Medium)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF818CF8), Panel.Primary))),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size(16.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val stroke = 1.6.dp.toPx()
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(0f, h * 0.06f),
+                        size = Size(w, h * 0.72f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 8f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke)
+                    )
+                    val p = Path().apply {
+                        moveTo(w * 0.4f, h * 0.22f)
+                        lineTo(w * 0.66f, h * 0.42f)
+                        lineTo(w * 0.4f, h * 0.62f)
+                        close()
+                    }
+                    drawPath(p, Color.White)
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(w * 0.28f, h * 0.94f),
+                        end = Offset(w * 0.72f, h * 0.94f),
+                        strokeWidth = stroke
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "直播监听面板",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Panel.Text
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "实时监控抖音直播状态与录制信息 · 每 ${Prefs.pollSec} 秒刷新",
+                    fontSize = 9.sp,
+                    color = Panel.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Tag("● $statusText", statusColor, statusBg, 10)
+        }
+        HorizontalDivider(color = Panel.Line)
     }
 }
 
-/** 与 PC 网页端一致的卡片外观：白底 + 1dp 浅灰描边 + 12dp 圆角 */
-private val CardBorder = BorderStroke(1.dp, Color(0xFFE4E7EC))
-private val CardShape = RoundedCornerShape(12.dp)
-
+/** 统计卡：左侧 label + 大数字，右侧圆角彩色图标（PC 三张卡的结构） */
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = CardBorder,
-        shape = CardShape,
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
-            Text(
-                value,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF1F2937)
-            )
+private fun StatCard(
+    label: String,
+    value: String,
+    iconKind: Int,
+    iconFg: Color,
+    iconBg: Color,
+    modifier: Modifier = Modifier
+) {
+    PanelCard(modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label,
+                    fontSize = 9.sp,
+                    color = Panel.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+            }
+            StatIcon(iconKind, iconFg, iconBg)
         }
     }
 }
@@ -399,22 +516,40 @@ private fun RoomCard(
     aRouteFailed: Boolean,
     onFallback: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = CardBorder,
-        shape = CardShape,
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(Modifier.padding(12.dp)) {
-            // 头部：头像 + 昵称 + 房间号 + 状态
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
+    val qText = if (quality.isBlank() || quality.trim() == "-") "—" else Quality.zh(quality)
+    PanelCard(Modifier.fillMaxWidth()) {
+        Column {
+            // PC 的直播中卡片顶部有 3px 绿色顶条
+            if (living) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Panel.Ok)
+                )
+            }
+
+            // 头部：头像 + 昵称 + 平台标签/房间ID/刷新频率 + 右侧状态胶囊
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (living) {
+                            Brush.verticalGradient(listOf(Color(0xFFF1FBF4), Color(0xFFFCFEFD)))
+                        } else {
+                            Brush.verticalGradient(listOf(Color.White, Color.White))
+                        }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 val avatarBmp = remember(avatar) { avatar?.asImageBitmap() }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFE8F0FF)),
+                        .background(if (living) Color(0xFFE3F5E8) else Panel.SoftGray),
                     contentAlignment = Alignment.Center
                 ) {
                     if (avatarBmp != null) {
@@ -429,9 +564,9 @@ private fun RoomCard(
                     } else {
                         Text(
                             nick.take(1),
-                            fontSize = 16.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF2E6BE6)
+                            color = Panel.Primary
                         )
                     }
                 }
@@ -439,238 +574,228 @@ private fun RoomCard(
                 Column(Modifier.weight(1f)) {
                     Text(
                         nick,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Panel.Text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Pill("抖音", Color(0xFFFDECEF), Color(0xFFE0245E))
+                        Tag("抖音", Panel.Sub, Panel.SoftGray, 9)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "房间ID ${rid.ifBlank { "-" }}",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.outline
+                            "房间 ${rid.ifBlank { "-" }}",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            maxLines = 1
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "频率 ${Prefs.pollSec}s",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.outline
+                            "刷新 ${Prefs.pollSec}s",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            maxLines = 1
                         )
                     }
                 }
-                Pill(
-                    text = when {
-                        recording -> "录制中"
-                        recordWanted -> "待录"
-                        living -> "直播中"
-                        monitoring -> "监听中"
-                        else -> "未监听"
-                    },
-                    bg = when {
-                        recording -> Color(0xFFFDECEF)
-                        recordWanted -> Color(0xFFFFF7E6)
-                        living -> Color(0xFFE8F7EC)
-                        monitoring -> Color(0xFFEEF2FF)
-                        else -> Color(0xFFF1F3F5)
-                    },
-                    fg = when {
-                        recording -> Color(0xFFE0245E)
-                        recordWanted -> Color(0xFFB45309)
-                        living -> Color(0xFF1F9254)
-                        monitoring -> Color(0xFF2E6BE6)
-                        else -> Color(0xFF6B7280)
-                    }
-                )
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 10.dp),
-                color = Color(0xFFF0F1F4)
-            )
-
-            // 封面：优先用内存里的（没开录也有图），其次用归档目录里存下来的 jpg
-            val bmp = remember(cover, coverPath) {
-                cover?.asImageBitmap() ?: coverPath?.let { path ->
-                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF111827)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = "直播间封面",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text("暂无封面", fontSize = 12.sp, color = Color(0xFF9CA3AF))
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                title.ifBlank { "当前未开播" },
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Row {
-                Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
-                Metric("当前在线", online.ifBlank { "-" }, Modifier.weight(1f))
-                Metric("清晰度", Quality.zh(quality), Modifier.weight(1f))
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            // 录制状态条（对应 PC 端「录制状态: 蓝光 ｜ 正在录制 ｜ 已录制 …」那一行）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFF8F9FB))
-                    .border(1.dp, Color(0xFFEEF0F3), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("录制状态", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        recording -> "正在录制"
-                        recordWanted -> "等待开播录制"
-                        monitoring -> "仅监听"
-                        else -> "未录制"
-                    },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = when {
-                        recording -> Color(0xFFE0245E)
-                        recordWanted -> Color(0xFFB45309)
-                        monitoring -> Color(0xFF2E6BE6)
-                        else -> Color(0xFF6B7280)
-                    }
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    if (recording && startAt > 0) {
-                        "已录制 ${durationText(now - startAt)} ｜ ${"%.1f".format(bytes / 1024.0 / 1024.0)} MB"
-                    } else {
-                        status
-                    },
-                    fontSize = 11.sp,
-                    color = Color(0xFF4B5563)
-                )
+                when {
+                    recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
+                    recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
+                    living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
+                    monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
+                    else -> Tag("● 未监听", Panel.Muted, Panel.SoftGray, 9)
+                }
             }
 
-            // 录制中实时显示流规格：分辨率 · 帧率 · 编码 · 实测码率 · 音频
-            if (recording && !spec.isEmpty) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "流规格：${spec.text()}",
-                    fontSize = 11.sp,
-                    color = Color(0xFF4B5563),
+            HorizontalDivider(color = Panel.Line)
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                // 封面：优先内存里的，其次归档目录里存的 jpg
+                val bmp = remember(cover, coverPath) {
+                    cover?.asImageBitmap() ?: coverPath?.let { path ->
+                        runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
+                    }
+                }
+                Box(
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF14161C)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "直播间封面",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("当前未开播", fontSize = 11.sp, color = Color(0xFFB9BFCC))
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                if (monitoring) "等待主播开播，封面自动刷新" else "开始监听后自动获取封面",
+                                fontSize = 9.sp,
+                                color = Color(0xFF7E8598)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    title.ifBlank { if (living) "直播中" else "当前未开播" },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Panel.Text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                // 指标：PC 的两行四列（label 上、值下）
+                Row {
+                    Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
+                    Metric("当前在线", online.ifBlank { "—" }, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    Metric("清晰度", qText, Modifier.weight(1f))
+                    Metric(
+                        "监控状态",
+                        when {
+                            recording -> "录制中"
+                            recordWanted -> "等待开播"
+                            monitoring -> "运行中"
+                            else -> "已停止"
+                        },
+                        Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // 录制状态条（对应 PC「录制状态：蓝光 ｜ ● 正在录制 ｜ 已录制 … / 保存路径」）
+                Column(
+                    Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFFF8F9FB))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                        .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("录制状态", fontSize = 9.sp, color = Panel.Muted)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            qText,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Panel.Text
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            when {
+                                recording -> "● 正在录制"
+                                recordWanted -> "● 等待开播录制"
+                                monitoring -> "● 仅监听"
+                                else -> "● 未录制"
+                            },
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = when {
+                                recording -> Panel.Danger
+                                recordWanted -> Panel.Warn
+                                monitoring -> Panel.Primary
+                                else -> Panel.Muted
+                            }
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when {
+                            recording && startAt > 0 -> buildString {
+                                append("已录制 ${durationText(now - startAt)}")
+                                append(" ｜ ${"%.1f".format(bytes / 1024.0 / 1024.0)} MB")
+                                if (spec.fps > 0) append(" ｜ ${spec.fps}fps")
+                                if (spec.kbps > 0) append(" ｜ ${spec.kbps} kbps")
+                            }
+                            spec.isEmpty -> status
+                            else -> "流规格：${spec.text()}"
+                        },
+                        fontSize = 10.sp,
+                        color = Panel.Sub
+                    )
+                    if (sessionDir != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "保存路径：$sessionDir",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            if (sessionDir != null) {                Spacer(Modifier.height(6.dp))
-                Text(
-                    "保存路径：$sessionDir",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            HorizontalDivider(color = Panel.Line)
 
-            HorizontalDivider(
-                modifier = Modifier.padding(top = 10.dp, bottom = 10.dp),
-                color = Color(0xFFF0F1F4)
-            )
+            // 按钮区：监听、录制两个键互斥展示；纯享播放 / 打开目录走次按钮
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (monitoring) {
+                        GhostButton(
+                            "停止监听",
+                            Modifier.weight(1f),
+                            fg = Panel.Danger
+                        ) { onStopMonitor() }
+                    } else {
+                        PrimaryButton("开始监听", Modifier.weight(1f)) { onStartMonitor() }
+                    }
+                    if (recordWanted) {
+                        DangerButton("停止录制", Modifier.weight(1f)) { onToggleRecord() }
+                    } else if (living) {
+                        PrimaryButton("开始录制", Modifier.weight(1f)) { onToggleRecord() }
+                    }
+                }
 
-            // 监听、录制各自一个键：没开就是"开始…"，开着就是"停止…"，互斥不会点错
-            // 录制键只在直播真的开起来后才出现（或正在录、待录时保留，方便随时停）
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (monitoring) {
-                    OutlinedButton(onClick = onStopMonitor, modifier = Modifier.weight(1f)) {
-                        Text("停止监听", fontSize = 13.sp, color = Color(0xFFE0245E))
+                if (living) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostButton("纯享播放", Modifier.weight(1f)) { onPurePlay() }
+                        GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
                     }
                 } else {
-                    Button(onClick = onStartMonitor, modifier = Modifier.weight(1f)) {
-                        Text("开始监听", fontSize = 13.sp)
-                    }
+                    Spacer(Modifier.height(6.dp))
+                    GhostButton("打开录像目录", Modifier.fillMaxWidth()) { onOpenDir() }
                 }
-                if (recordWanted) {
-                    OutlinedButton(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
-                        Text("停止录制", fontSize = 13.sp, color = Color(0xFFE0245E))
-                    }
-                } else if (living) {
-                    Button(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
-                        Text("开始录制", fontSize = 13.sp)
-                    }
-                }
-            }
 
-            Spacer(Modifier.height(8.dp))
-
-            // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口
-            if (aRouteFailed) {
-                OutlinedButton(onClick = onFallback, modifier = Modifier.fillMaxWidth()) {
-                    Text(
+                // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口
+                if (aRouteFailed) {
+                    Spacer(Modifier.height(6.dp))
+                    GhostButton(
                         "兜底取流（A 路取不到地址，手动抓一次）",
-                        fontSize = 12.sp,
-                        color = Color(0xFFB45309)
-                    )
+                        Modifier.fillMaxWidth(),
+                        fg = Panel.Warn
+                    ) { onFallback() }
                 }
-                Spacer(Modifier.height(8.dp))
-            }
-
-            // 纯享播放：与 PC 端一致，只在直播中露出，直接播纯视频流、可按清晰度切换
-            if (living) {
-                OutlinedButton(onClick = onPurePlay, modifier = Modifier.fillMaxWidth()) {
-                    Text("纯享播放", fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-            }
-
-            OutlinedButton(onClick = onOpenDir, modifier = Modifier.fillMaxWidth()) {
-                Text("打开录像目录", fontSize = 13.sp)
             }
         }
-    }
-}
-
-@Composable
-private fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
-        Spacer(Modifier.height(2.dp))
-        Text(
-            value,
-            fontSize = 12.sp,
-            color = Color(0xFF1F2937),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
