@@ -509,7 +509,8 @@ class MonitorService : Service() {
                 if (failCount == 1 || failCount % 10 == 0) {
                     AppState.log("未开播：$why")
                 }
-                updateNotification(why)
+                // 通知内容只跟状态走，不把失败原因塞进去（不然和定时刷新互相打架，看着一直跳）
+                updateNotification()
                 sleepOrNetwork(Prefs.pollDelay())
             }
         }
@@ -1049,8 +1050,14 @@ class MonitorService : Service() {
         AppState.log("$logLabel（$tag）")
     }
 
-    private fun contentText(custom: String?): String {
-        if (custom != null) return custom
+    /**
+     * 通知副标题：只按"当前状态"输出一句固定文案。
+     *
+     * 不能把探测失败原因（"未开播（status=4）"这种）塞进来：
+     * 主循环每轮带原因刷一次、定时器每 20 秒又刷回"等待开播"，
+     * 下拉通知栏就看到两句话来回跳。失败原因只写进运行日志。
+     */
+    private fun contentText(): String {
         val rid = Prefs.webRid
         return when {
             // 录制中：已录时长 + 已写大小，口径和 PC 面板「已录制 00:12 ｜ 12.3 MB」一致
@@ -1112,10 +1119,10 @@ class MonitorService : Service() {
         return builder.build()
     }
 
-    private fun updateNotification(custom: String? = null) {
+    private fun updateNotification() {
         quietly {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, buildNotification(contentText(custom)))
+            nm.notify(NOTIF_ID, buildNotification(contentText()))
         }
     }
 
