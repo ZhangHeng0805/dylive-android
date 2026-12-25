@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
 import cn.zhangheng.dylive.ui.PanelCard
 import cn.zhangheng.dylive.ui.Tag
@@ -215,6 +216,14 @@ private fun SettingsScreen(onExit: () -> Unit) {
                             color = Panel.Muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         )
+                        RowDivider()
+                        LinkRow("发送测试提醒（5 秒后弹出，先回桌面等）") {
+                            ctx.startService(
+                                Intent(ctx, MonitorService::class.java)
+                                    .setAction(MonitorService.ACTION_TEST_EVENT)
+                            )
+                            Toast.makeText(ctx, "5 秒后发提醒，先回到桌面看效果", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }

@@ -8,11 +8,19 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import cn.zhangheng.dylive.MainActivity
@@ -57,18 +65,35 @@ class MonitorService : Service() {
     companion object {
         private const val CHANNEL_ID = "monitor"
 
-        /** 开播/下播提醒的三条渠道：Android 8+ 声音与震动由渠道决定，只能按组合分开建 */
-        private const val CH_EVENT_SOUND = "event_sound"
-        private const val CH_EVENT_VIB = "event_vib"
+        /**
+         * 开播/下播提醒渠道。
+         *
+         * 原来按「响铃+震动 / 仅震动」建了两条带声音的渠道，实测在小米上不响也不震：
+         * ROM 会把渠道的声音/震动按自己的策略吞掉，而且同一条通知 id 反复更新时不再弹横幅。
+         * 现在改成：渠道只管「会不会弹横幅」（IMPORTANCE_HIGH），声音和震动由应用自己播放，
+         * 每次提醒用一个新 id，尽量保证一定能感知到。
+         */
+        private const val CH_EVENT_ALERT = "event_alert2"
         private const val CH_EVENT_MUTE = "event_mute"
+        /** 之前那版"无声 HIGH 渠道"，不弹横幅，删掉重建 */
+        private const val CH_EVENT_ALERT_OLD = "event_alert"
+        /** 更早的带声音渠道，同样删掉 */
+        private const val CH_EVENT_SOUND_OLD = "event_sound"
+        private const val CH_EVENT_VIB_OLD = "event_vib"
 
         private const val NOTIF_ID = 1001
+
+        /** 提醒通知 id 的起点，运行中按 atomic 递增 */
         private const val EVENT_ID = 1002
+
         private const val ACTION_START = "cn.zhangheng.dylive.action.START"
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
         private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
         private const val ACTION_STOP_RECORD = "cn.zhangheng.dylive.action.STOP_RECORD"
         private const val ACTION_REFRESH = "cn.zhangheng.dylive.action.REFRESH"
+
+        /** 设置页「发送测试提醒」：不改变监听状态，只延迟几秒发一条提醒 */
+        const val ACTION_TEST_EVENT = "cn.zhangheng.dylive.action.TEST_EVENT"
 
         private const val MAX_RETRY = 10
         private const val BUF_SIZE = 256 * 1024
@@ -158,6 +183,19 @@ class MonitorService : Service() {
 
     /** 即时指令（例如刚点了"开始录制"）：让等待中的轮询马上醒来 */
     private val wakeEpoch = AtomicLong(0)
+
+    /**
+     * 开播/下播提醒的通知 id：每次递增，保证每条都是"新通知"，系统才会重新响铃弹横幅。
+     *
+     * 起点按当前时间算，不是固定 EVENT_ID：进程重启后如果又发同一个 id，
+     * 系统会当成"同一条通知的更新"，不响铃也不弹横幅（实测复现过）。
+     */
+    private val eventSeq = AtomicInteger(
+        (System.currentTimeMillis() / 1000 % 1_000_000).toInt() + 2_000
+    )
+
+    /** 上一条提醒的 id，发新的一条时把它撤掉，通知栏只留最新 */
+    private val lastEventId = AtomicInteger(0)
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     /** 当前这场录像的 xxx监听.log，格式与 PC 端一致 */
@@ -250,6 +288,15 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_TEST_EVENT -> {
+                // 测试提醒：延迟 5 秒发，用户这时正好退到桌面，才能看到横幅
+                scope.launch {
+                    delay(5_000)
+                    notifyEventPreview()
+                    if (!running) stopSelf()
+                }
+                return START_NOT_STICKY
+            }
             ACTION_STOP -> {
                 setRecordWanted(false)
                 shutdown()
@@ -824,30 +871,30 @@ class MonitorService : Service() {
             )
         }
 
-        // 开播/下播提醒单独走一套渠道：这类通知就是要提醒人，所以 IMPORTANCE_HIGH（会弹横幅）。
-        // 声音和震动在 Android 8+ 只认渠道设置，builder 上再 setSound/setVibrate 会被忽略，
-        // 因此按「响铃+震动 / 仅震动 / 静音」建成三条，发送时按设置挑一条，设置页改完立刻生效。
+        // 开播/下播提醒。
+        //
+        // 实测：渠道 importance=HIGH 但 sound=null 且不开震动时，系统把它当"静默通知"，
+        // 只默默进通知栏，连横幅都不给（小米 API 37 上复现）。
+        // 所以这里必须让渠道本身带声音+震动模式，才有弹横幅的资格；
+        // 声音和震动另外再由应用按设置自己播一次，避免 MIUI 把渠道声音吞掉时完全没感知。
         quietly {
-            if (nm.getNotificationChannel(CH_EVENT_SOUND) == null) {
+            if (nm.getNotificationChannel(CH_EVENT_ALERT) == null) {
+                val alertUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                 nm.createNotificationChannel(
                     NotificationChannel(
-                        CH_EVENT_SOUND, "开播下播提醒（响铃+震动）", NotificationManager.IMPORTANCE_HIGH
+                        CH_EVENT_ALERT, "开播下播提醒（弹窗 · 响铃 · 震动）", NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "主播开播/下播时弹出提醒，并响铃、震动"
+                        description = "主播开播/下播时弹出横幅，并响铃震动"
+                        setSound(
+                            alertUri,
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0, 400, 200, 400)
-                    }
-                )
-            }
-            if (nm.getNotificationChannel(CH_EVENT_VIB) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(
-                        CH_EVENT_VIB, "开播下播提醒（仅震动）", NotificationManager.IMPORTANCE_HIGH
-                    ).apply {
-                        description = "只震动，不出声"
-                        setSound(null, null)
-                        enableVibration(true)
-                        vibrationPattern = longArrayOf(0, 400, 200, 400)
+                        setShowBadge(true)
                     }
                 )
             }
@@ -863,12 +910,64 @@ class MonitorService : Service() {
                     }
                 )
             }
+            // 清掉早期建过的渠道，系统通知设置里别留没用的条目
+            nm.deleteNotificationChannel(CH_EVENT_SOUND_OLD)
+            nm.deleteNotificationChannel(CH_EVENT_VIB_OLD)
+            nm.deleteNotificationChannel(CH_EVENT_ALERT_OLD)
+            nm.cancel(EVENT_ID)
+        }
+    }
+
+    /**
+     * 提醒铃声：用系统默认通知音，音频用途标成通知，不抢媒体焦点。
+     *
+     * 为什么不靠渠道自己响：渠道虽然配了 sound，实测在小米上并不播（audio 里查不到任何播放记录），
+     * 所以铃声一律由应用自己播，这句才是真正"能听见"的那一步。
+     */
+    private fun playAlertSound() {
+        quietly {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: return@quietly
+            val ringtone = RingtoneManager.getRingtone(this, uri) ?: return@quietly
+            ringtone.audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            ringtone.play()
+        }
+    }
+
+    /**
+     * 提醒震动：0-400-200-400 的短振两下，和渠道里配的节奏一致。
+     *
+     * 渠道本身也开了震动，但那套要过 ROM 的策略；这里用应用自己再震一次做兜底。
+     * 必须带 usage = NOTIFICATION：不带用途时系统记成 UNKNOWN，MIUI 会按"未知用途"丢掉。
+     */
+    private fun vibrateAlert() {
+        quietly {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (!vibrator.hasVibrator()) return@quietly
+            val wave = VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400), -1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator.vibrate(wave, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION))
+            } else {
+                vibrator.vibrate(wave)
+            }
         }
     }
 
     /**
      * 发一条开播 / 下播提醒。用户主动停止监听不算下播（那条路径不会走到这里）。
-     * 铃声/震动关到只剩静音时，用 IMPORTANCE_LOW 的静音渠道，不打扰人。
+     *
+     * 两个实测踩过的坑：
+     * 1. 声音和震动不能只靠通知渠道——小米上渠道配了铃声/震动照样不响，所以这里自己播；
+     * 2. 同一条通知 id 反复更新，ROM 不会再弹横幅，所以每次提醒都换一个新 id。
      */
     private fun notifyEvent(live: Boolean) {
         if (!running || stopping) return
@@ -879,16 +978,37 @@ class MonitorService : Service() {
         val nick = AppState.nickName.value.trim()
             .ifBlank { Prefs.cachedNick(rid) }
             .ifBlank { "主播" }
-        val channel = when {
-            Prefs.notifySound -> CH_EVENT_SOUND
-            Prefs.notifyVibrate -> CH_EVENT_VIB
-            else -> CH_EVENT_MUTE
-        }
         val text = if (live) {
             "$nick 正在直播 ｜ ${AppState.title.value.ifBlank { "点击进入面板" }} ｜ 房间 $rid"
         } else {
             "$nick 已下播 ｜ 房间 $rid"
         }
+        postEvent(
+            title = if (live) "开播提醒 · $nick" else "下播提醒 · $nick",
+            text = text,
+            logLabel = if (live) "已发送开播提醒" else "已发送下播提醒"
+        )
+    }
+
+    /**
+     * 设置页的「发送测试提醒」。
+     *
+     * 为什么要有这个：提醒是不是真能响/震/弹横幅，只有亲手试一次最清楚；
+     * 而且系统在应用处于前台时会压掉自家通知的横幅，所以在 App 里等是等不到的。
+     */
+    private fun notifyEventPreview() {
+        postEvent(
+            title = "测试提醒 · 星曦向荣直播监听",
+            text = "看到这条横幅 + 听到提示音 + 手机震动，说明开播提醒通着。房间 ${Prefs.webRid}",
+            logLabel = "已发送测试提醒"
+        )
+    }
+
+    /** 发提醒通知 + 响铃 + 震动，开播/下播/测试三条路径共用 */
+    private fun postEvent(title: String, text: String, logLabel: String) {
+        val wantSound = Prefs.notifySound
+        val wantVibrate = Prefs.notifyVibrate
+        val channel = if (wantSound || wantVibrate) CH_EVENT_ALERT else CH_EVENT_MUTE
         quietly {
             val open = PendingIntent.getActivity(
                 this, 4, Intent(this, MainActivity::class.java),
@@ -896,25 +1016,36 @@ class MonitorService : Service() {
             )
             val n = NotificationCompat.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(if (live) "开播提醒 · $nick" else "下播提醒 · $nick")
+                .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setContentIntent(open)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                // 不要 setDefaults(DEFAULT_ALL)：铃声由渠道按系统策略播，
+                // 再叠一层默认值会和渠道重复，也会触发 NotificationVibratorHelper 异常。
                 .setWhen(System.currentTimeMillis())
                 .build()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(EVENT_ID, n)
+            // 每次一个新 id：同 id 更新时系统不再弹横幅，等于提醒被吃掉。
+            // 新通知发出去以后再把上一条提醒撤掉，通知栏里始终只留最新一条。
+            val newId = eventSeq.incrementAndGet()
+            val oldId = lastEventId.getAndSet(newId)
+            nm.notify(newId, n)
+            if (oldId > 0) nm.cancel(oldId)
         }
-        AppState.log(if (live) "已发送开播提醒（${channelName(channel)}）" else "已发送下播提醒（${channelName(channel)}）")
-    }
-
-    private fun channelName(id: String): String = when (id) {
-        CH_EVENT_SOUND -> "响铃+震动"
-        CH_EVENT_VIB -> "仅震动"
-        else -> "静音"
+        // 铃声与震动都由应用自己播：渠道那套在小米上不落地（实测无播放记录）
+        if (wantSound) playAlertSound()
+        if (wantVibrate) vibrateAlert()
+        val tag = when {
+            wantSound && wantVibrate -> "响铃+震动"
+            wantSound -> "响铃"
+            wantVibrate -> "仅震动"
+            else -> "静音"
+        }
+        AppState.log("$logLabel（$tag）")
     }
 
     private fun contentText(custom: String?): String {
