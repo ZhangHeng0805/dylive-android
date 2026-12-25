@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -37,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +63,10 @@ import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.RoomInput
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.service.MonitorService
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,9 +79,12 @@ import java.util.Locale
 @Composable
 fun HomeScreen() {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var rid by remember { mutableStateOf(Prefs.webRid) }
     var showAdd by remember { mutableStateOf(false) }
-    var draftRid by remember { mutableStateOf("") }
+    // 输入框里放原始内容（房间号 / 链接 / 分享口令都行），提交时再解析成房间号
+    var draftInput by remember { mutableStateOf("") }
+    var parsing by remember { mutableStateOf(false) }
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -182,7 +189,8 @@ fun HomeScreen() {
                     ) {
                         // 存储权限 / 电池优化 / 开播提醒都挪进设置页了（顶栏「设置」），这里只留主操作
                         PrimaryButton("＋ 新增直播监听", Modifier.fillMaxWidth()) {
-                            draftRid = rid
+                            // 已有房间号就预填，方便改成别的直播间
+                            draftInput = rid
                             showAdd = true
                         }
                     }
@@ -246,7 +254,7 @@ fun HomeScreen() {
                     avatar = avatar,
                     onStartMonitor = {
                         if (rid.isBlank()) {
-                            draftRid = ""
+                            draftInput = ""
                             showAdd = true
                         } else {
                             Prefs.webRid = rid
@@ -256,7 +264,7 @@ fun HomeScreen() {
                     onStopMonitor = { MonitorService.stop(ctx) },
                     onToggleRecord = {
                         if (rid.isBlank()) {
-                            draftRid = ""
+                            draftInput = ""
                             showAdd = true
                         } else {
                             Prefs.webRid = rid
@@ -320,40 +328,60 @@ fun HomeScreen() {
 
     if (showAdd) {
         AlertDialog(
-            onDismissRequest = { showAdd = false },
+            onDismissRequest = { if (!parsing) showAdd = false },
             title = { Text("新增直播监听") },
             text = {
                 Column {
                     Text(
-                        "填抖音直播间号：浏览器打开 live.douyin.com/123456789，斜杠后面那串数字就是。",
+                        "填直播间号，或者直接粘贴直播间链接、v.douyin.com 分享短链、App 分享口令（一整段带链接的文字），会自动认出房间号。",
                         fontSize = 12.sp,
                         color = Panel.Muted
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
-                        value = draftRid,
-                        onValueChange = { input ->
-                            draftRid = input.filter { it.isDigit() }.take(30)
-                        },
-                        label = { Text("抖音直播间号") },
-                        singleLine = true,
+                        value = draftInput,
+                        onValueChange = { draftInput = it.take(600) },
+                        label = { Text("直播间号 / 链接 / 分享口令") },
+                        placeholder = { Text("232551178364") },
+                        minLines = 2,
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (parsing) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("正在解析链接…", fontSize = 10.sp, color = Panel.Primary)
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        rid = draftRid.trim()
-                        Prefs.webRid = rid
-                        showAdd = false
-                        if (rid.isNotBlank()) MonitorService.start(ctx)
+                        val input = draftInput.trim()
+                        scope.launch {
+                            parsing = true
+                            val id = RoomInput.parse(input)
+                            parsing = false
+                            if (id == null) {
+                                Toast.makeText(
+                                    ctx,
+                                    "没认出直播间号：请直接填数字，或在浏览器打开链接后复制 live.douyin.com/ 后面那串数字",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                rid = id
+                                Prefs.webRid = id
+                                draftInput = ""
+                                showAdd = false
+                                AppState.log("新增监听：$id")
+                                MonitorService.start(ctx)
+                            }
+                        }
                     },
-                    enabled = draftRid.isNotBlank()
-                ) { Text("开始监听") }
+                    enabled = draftInput.isNotBlank() && !parsing
+                ) { Text(if (parsing) "解析中…" else "开始监听") }
             },
             dismissButton = {
-                TextButton(onClick = { showAdd = false }) { Text("取消") }
+                TextButton(onClick = { if (!parsing) showAdd = false }) { Text("取消") }
             }
         )
     }

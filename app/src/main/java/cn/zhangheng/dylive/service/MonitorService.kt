@@ -281,6 +281,10 @@ class MonitorService : Service() {
             AppState.log("已开启录制：开播即录")
             wakeEpoch.incrementAndGet()
             updateNotification()
+        } else if (intent?.action == ACTION_START) {
+            // 监听中又点了「新增直播监听」：房间号多半变了，立刻唤醒主循环去做切换，
+            // 别让用户干等一个 120 秒的轮询间隔
+            wakeEpoch.incrementAndGet()
         }
         return START_STICKY
     }
@@ -303,50 +307,69 @@ class MonitorService : Service() {
     // ---------------------------------------------------------------- 主循环
 
     private suspend fun monitorLoop() {
-        val webRid = Prefs.webRid
-        if (webRid.isBlank()) {
+        var rid = Prefs.webRid
+        if (rid.isBlank()) {
             AppState.log("房间号为空，无法监听")
             shutdown()
             return
         }
-        AppState.log("开始监听 $webRid，探测间隔 ${Prefs.pollSec}s")
-        AppState.webRid.value = webRid
+        AppState.log("开始监听 $rid，探测间隔 ${Prefs.pollSec}s")
+        AppState.webRid.value = rid
         AppState.monitoring.value = true
         AppState.log(
             if (Archive.hasAllFiles()) "归档目录：${Archive.root().absolutePath}"
             else "未开启「所有文件访问」，录像先存 ${Archive.root().absolutePath}"
         )
-        restoreRoomInfo(webRid)
+        restoreRoomInfo(rid)
         updateNotification()
 
         var failCount = 0
         var liveLogged = false
 
         while (running) {
+            // 监听中又新增/换了直播间：立刻切过去，别让面板显示的是老房间
+            val want = Prefs.webRid.trim()
+            if (want.isNotBlank() && want != rid) {
+                AppState.log("切换直播间：$rid → $want")
+                if (recordWanted) {
+                    // 换台前先把当前这场收尾，免得录到一半把两场混在一个文件里
+                    setRecordWanted(false)
+                    quietly { activeCall?.cancel() }
+                }
+                rid = want
+                AppState.webRid.value = rid
+                AppState.clearLiveInfo()
+                restoreRoomInfo(rid)
+                wasLiving = false
+                liveLogged = false
+                failCount = 0
+                updateNotification()
+            }
+
             // 兜底页抓到的地址：只有在要录制时才用
             val manual = AppState.takeStreamUrl()
             if (manual != null && recordWanted) {
                 AppState.log("使用兜底地址开录")
                 AppState.aRouteFailed.value = false
-                recordSession(webRid, null, manual)
+                recordSession(rid, null, manual)
                 AppState.living.value = false
                 AppState.quality.value = "-"
                 AppState.status.value = if (running) "等待开播" else "已停止"
                 continue
             }
 
-            val r = DouyinResolver.resolve(webRid)
+            val r = DouyinResolver.resolve(rid)
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
                 AppState.aRouteFailed.value = false
-                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
-                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
+                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, rid)
+                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, rid)
                 // 未录制时也要把主播信息刷上来，界面才和 PC 面板一样有内容
                 if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
                 if (r.title.isNotBlank()) AppState.title.value = r.title
                 if (r.nickName.isNotBlank()) {
                     // 昵称/标题拿到就记下来，下次开监听/开录制先显示缓存，不用干等接口
-                    Prefs.saveRoomInfo(webRid, r.nickName, r.title)
+                    Prefs.saveRoomInfo(rid, r.nickName, r.title)
                     updateNotification()
                 }
                 if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
@@ -365,7 +388,7 @@ class MonitorService : Service() {
                 wasLiving = true
 
                 if (recordWanted) {
-                    recordSession(webRid, r, null)
+                    recordSession(rid, r, null)
                     AppState.living.value = false
                     AppState.quality.value = "-"
                     AppState.status.value = if (running) "等待开播" else "已停止"
@@ -391,12 +414,12 @@ class MonitorService : Service() {
                 // retryable = 网络/风控/在播但没拿到地址，属于 A 路失败，界面才给「兜底取流」
                 AppState.aRouteFailed.value = r.retryable
                 val why = r.error ?: "未知原因"
-                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
-                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
+                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, rid)
+                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, rid)
                 if (r.nickName.isNotBlank()) {
                     AppState.nickName.value = r.nickName
                     // 未开播也要缓存主播名：接口只在 data.user 里给，拿到了就记下来
-                    Prefs.saveRoomInfo(webRid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(webRid) })
+                    Prefs.saveRoomInfo(rid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(rid) })
                 }
                 // 未开播时接口也会带上一场的标题，这里不写进界面：卡片该显示「当前未开播」
                 if (failCount == 1 || failCount % 10 == 0) {
