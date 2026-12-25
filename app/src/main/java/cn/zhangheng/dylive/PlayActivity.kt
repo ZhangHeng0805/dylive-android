@@ -1,9 +1,7 @@
 package cn.zhangheng.dylive
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
@@ -15,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +48,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,8 +73,6 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
@@ -137,8 +136,13 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     var lastVolume by remember { mutableStateOf(1f) }
     var muted by remember { mutableStateOf(false) }
     var fillMode by remember { mutableStateOf(false) }
-    var landscape by remember { mutableStateOf(false) }
-    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    /** 画面旋转角度：0 / 90 / 180 / 270，点「旋转」每次加 90° */
+    var rotation by remember { mutableStateOf(0) }
+    /** 全屏：隐藏规格条与控制条，只留画面；点画面唤出右上「退出全屏」 */
+    var fullscreen by remember { mutableStateOf(false) }
+    /** 旋转会重建 TextureView 的 surface，中间给个「旋转中」提示，避免看到残留错位画面 */
+    var rotating by remember { mutableStateOf(false) }
+    var texture by remember { mutableStateOf<android.view.TextureView?>(null) }
 
     /** 实时流规格：分辨率/帧率/编码从播放器 Format 取，帧率用真实渲染帧数统计，码率用实际下载字节算 */
     var spec by remember { mutableStateOf(StreamSpec()) }
@@ -305,10 +309,18 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
 
     LaunchedEffect(rid) { reload(Prefs.playQuality) }
 
-    // 控制条 8 秒自动收起来（暂停时保持显示），点画面再叫出来
+    // 旋转/超时兜底：转完 2 秒自动撤掉「旋转中」提示
+    LaunchedEffect(rotating) {
+        if (rotating) {
+            delay(2000)
+            rotating = false
+        }
+    }
+
+    // 控制条 15 秒自动收起来（暂停时保持显示），点画面再叫出来
     LaunchedEffect(showBar, loading, playing) {
         if (showBar && !loading && playing) {
-            delay(8000)
+            delay(15000)
             showBar = false
         }
     }
@@ -326,22 +338,46 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                     indication = null
                 ) { showBar = !showBar }
         ) {
-            AndroidView(
-                factory = { c ->
-                    PlayerView(c).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShutterBackgroundColor(android.graphics.Color.BLACK)
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        player = exo
-                        playerView = this
-                    }
-                },
-                update = { it.player = exo },
-                modifier = Modifier.fillMaxSize()
-            )
+            // SurfaceView 不跟随 View 变换（旋转无效），所以用 TextureView 自己算画框：
+            // 先按「适应/铺满」把视频比例装进逻辑画布，旋转 90/270 时画布宽高互换再绕中心转，转完正好铺满屏幕
+            BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                val turned = rotation == 90 || rotation == 270
+                val canvasW = if (turned) maxHeight else maxWidth
+                val canvasH = if (turned) maxWidth else maxHeight
+                val density = LocalDensity.current
+                val vw = if (spec.width > 0) spec.width.toFloat() else 16f
+                val vh = if (spec.height > 0) spec.height.toFloat() else 9f
+                val canvasPxW = with(density) { canvasW.toPx() }
+                val canvasPxH = with(density) { canvasH.toPx() }
+                val fit = if (fillMode) {
+                    maxOf(canvasPxW / vw, canvasPxH / vh)
+                } else {
+                    minOf(canvasPxW / vw, canvasPxH / vh)
+                }
+                val frameW = with(density) { (vw * fit).toDp() }
+                val frameH = with(density) { (vh * fit).toDp() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(canvasW)
+                        .height(canvasH)
+                        .graphicsLayer { rotationZ = rotation.toFloat() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { c ->
+                            // TextureView 不允许设背景色，黑底交给外层画布
+                            android.view.TextureView(c).apply {
+                                exo.setVideoTextureView(this)
+                                texture = this
+                            }
+                        },
+                        modifier = Modifier.width(frameW).height(frameH)
+                    )
+                }
+            }
 
-            if (loading || buffering) {
+            if (loading || buffering || rotating) {
                 CircularProgressIndicator(
                     color = Color.White,
                     modifier = Modifier
@@ -373,67 +409,89 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 }
             }
 
-            // ---------------- 顶部：规格条（常驻）+ 控制栏 ----------------
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(Color(0xF2000000))
-            ) {
-                // 实时规格：清晰度 ｜ 分辨率 · 帧率 · 编码 · 实时码率 · 音频
-                val specText = buildString {
-                    append(Quality.zh(currentCode))
-                    if (!spec.isEmpty) {
-                        append(" ｜ ")
-                        append(spec.text())
-                    } else {
-                        append(" ｜ 识别中…")
-                    }
-                }
-                Text(
-                    specText,
-                    color = Color(0xFFE5E7EB),
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            // ---------------- 顶部：规格条（常驻）+ 控制栏（全屏时全部隐藏） ----------------
+            if (!fullscreen) {
+                Column(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-
-                if (showBar) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "‹",
-                            color = Color.White,
-                            fontSize = 26.sp,
-                            modifier = Modifier
-                                .clickable { onClose() }
-                                .padding(horizontal = 8.dp)
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                nick.ifBlank { "抖音直播间" },
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                title.ifBlank { "纯享播放" },
-                                color = Color(0xFFCBD5E1),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        .background(Color(0xF2000000))
+                ) {
+                    // 实时规格：清晰度 ｜ 分辨率 · 帧率 · 编码 · 实时码率 · 音频
+                    val specText = buildString {
+                        append(Quality.zh(currentCode))
+                        if (!spec.isEmpty) {
+                            append(" ｜ ")
+                            append(spec.text())
+                        } else {
+                            append(" ｜ 识别中…")
                         }
                     }
+                    Text(
+                        specText,
+                        color = Color(0xFFE5E7EB),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+
+                    if (showBar) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "‹",
+                                color = Color.White,
+                                fontSize = 26.sp,
+                                modifier = Modifier
+                                    .clickable { onClose() }
+                                    .padding(horizontal = 8.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    nick.ifBlank { "抖音直播间" },
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    title.ifBlank { "纯享播放" },
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (showBar) {
+                // 全屏里点一下画面，右上角给个退出入口，几秒后自动收
+                Surface(
+                    color = Color(0xCC000000),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clickable {
+                            fullscreen = false
+                            showBar = true
+                        }
+                ) {
+                    Text(
+                        "✕  退出全屏",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
                 }
             }
 
@@ -456,8 +514,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 }
             }
 
-            // ---------------- 底部：播放控制器（播放/暂停 · 音量 · 画面比例 · 旋转 · 清晰度） ----------------
-            if (showBar) {
+            // ---------------- 底部：播放控制器（播放/暂停 · 音量 · 比例 · 旋转 · 全屏 · 清晰度） ----------------
+            if (showBar && !fullscreen) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -561,26 +619,24 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                         ControlButton(if (fillMode) "铺满" else "适应") {
                             fillMode = !fillMode
-                            playerView?.resizeMode = if (fillMode) {
-                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            } else {
-                                AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
                         }
                         Spacer(Modifier.width(6.dp))
+                        // 每点一次画面顺时针转 90°：0 → 90 → 180 → 270 → 0
                         ControlButton("旋转") {
-                            landscape = !landscape
-                            (ctx as? Activity)?.requestedOrientation = if (landscape) {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                            } else {
-                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                            }
+                            rotation = (rotation + 90) % 360
+                            rotating = true
+                            AppState.log("画面旋转 $rotation°")
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        ControlButton("全屏") {
+                            fullscreen = true
+                            showBar = false
                         }
                     }
                 }
             }
 
-            if (!showBar) {
+            if (!showBar && !fullscreen) {
                 Surface(
                     color = Color(0x66000000),
                     shape = RoundedCornerShape(50),
@@ -632,14 +688,17 @@ private fun videoCodecName(f: Format?): String {
 
 @Composable
 private fun ControlButton(label: String, onClick: () -> Unit) {
+    // 固定最小触控高度 + 固定宽度，窄屏三连排也不会互相抢点击区
     Box(
         modifier = Modifier
+            .width(52.dp)
+            .height(30.dp)
             .clip(RoundedCornerShape(50))
             .background(Color(0x33FFFFFF))
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        Text(label, color = Color.White, fontSize = 11.sp)
+        Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1)
     }
 }
 
