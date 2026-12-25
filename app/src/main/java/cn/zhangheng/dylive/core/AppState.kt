@@ -29,6 +29,9 @@ object AppState {
 
     /** 封面下好后的本地路径，UI 直接解码显示 */
     val coverPath = MutableStateFlow<String?>(null)
+
+    /** 主播头像本地路径（缓存目录，不进归档） */
+    val avatarPath = MutableStateFlow<String?>(null)
     val online = MutableStateFlow("-")
     val startAt = MutableStateFlow(0L)
 

@@ -93,6 +93,7 @@ fun HomeScreen() {
     val online by AppState.online.collectAsState()
     val startAt by AppState.startAt.collectAsState()
     val coverPath by AppState.coverPath.collectAsState()
+    val avatarPath by AppState.avatarPath.collectAsState()
     val curRid by AppState.webRid.collectAsState()
 
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -198,6 +199,7 @@ fun HomeScreen() {
                     now = now,
                     sessionDir = sessionDir,
                     coverPath = coverPath,
+                    avatarPath = avatarPath,
                     onStart = {
                         if (rid.isBlank()) {
                             draftRid = ""
@@ -330,6 +332,7 @@ private fun RoomCard(
     now: Long,
     sessionDir: String?,
     coverPath: String?,
+    avatarPath: String?,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onExport: () -> Unit
@@ -342,6 +345,11 @@ private fun RoomCard(
         Column(Modifier.padding(12.dp)) {
             // 头部：头像 + 昵称 + 房间号 + 状态
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val avatar = remember(avatarPath) {
+                    avatarPath?.let { path ->
+                        runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -349,12 +357,23 @@ private fun RoomCard(
                         .background(Color(0xFFE8F0FF)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        nick.take(1),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF2E6BE6)
-                    )
+                    if (avatar != null) {
+                        Image(
+                            bitmap = avatar,
+                            contentDescription = "主播头像",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Text(
+                            nick.take(1),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2E6BE6)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {

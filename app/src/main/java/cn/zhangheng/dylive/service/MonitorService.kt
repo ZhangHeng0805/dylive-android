@@ -34,9 +34,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Request
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -65,7 +67,9 @@ class MonitorService : Service() {
 
         fun stop(ctx: Context) {
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_STOP)
-            quietly { ctx.startService(intent) }
+            // 应用在后台时 startService 会被系统挡掉，兜底直接停服务，别让按钮变成"点了没反应"
+            val ok = runCatching { ctx.startService(intent) }.isSuccess
+            if (!ok) quietly { ctx.stopService(Intent(ctx, MonitorService::class.java)) }
         }
     }
 
@@ -75,6 +79,13 @@ class MonitorService : Service() {
 
     @Volatile
     private var running = false
+
+    /** 正在优雅停止：等主循环收尾、等封片跑完，再真正 stopSelf */
+    @Volatile
+    private var stopping = false
+
+    /** 还在跑的封片任务数，停止时等它归零，避免 200MB 的 flv 半途被 cancel 掉 */
+    private val pendingSeals = AtomicInteger(0)
 
     @Volatile
     private var activeCall: Call? = null
@@ -152,6 +163,7 @@ class MonitorService : Service() {
         startForeground(NOTIF_ID, buildNotification("启动中…"))
 
         if (!running) {
+            stopping = false
             running = true
             acquireLocks()
             AppState.status.value = "启动中"
@@ -201,6 +213,7 @@ class MonitorService : Service() {
             val r = DouyinResolver.resolve(webRid)
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
+                if (r.avatarUrl.isNotBlank()) downloadAvatar(r.avatarUrl, webRid)
                 AppState.living.value = true
                 AppState.quality.value = r.streams.first().quality
                 AppState.status.value = "录制中"
@@ -218,6 +231,7 @@ class MonitorService : Service() {
                 AppState.living.value = false
                 AppState.status.value = "等待开播"
                 val why = r.error ?: "未知原因"
+                if (r.avatarUrl.isNotBlank()) downloadAvatar(r.avatarUrl, webRid)
                 if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
                 if (r.title.isNotBlank()) AppState.title.value = r.title
                 if (failCount == 1 || failCount % 10 == 0) {
@@ -290,6 +304,7 @@ class MonitorService : Service() {
 
             if (file.length() > 200_000) sealAsync(file) else file.delete()
 
+            if (!running) break
             if (reason == StopReason.STOPPED) break
             if (reason == StopReason.SEGMENT_FULL) {
                 fails = 0
@@ -330,6 +345,31 @@ class MonitorService : Service() {
         AppState.bytes.value = 0L
         AppState.recording.value = false
         logFile = null
+    }
+
+    /** 主播头像落到缓存目录，UI 那个圆形头像用；按房间号缓存，换房间才重下 */
+    private fun downloadAvatar(url: String, key: String) {
+        scope.launch(Dispatchers.IO) {
+            quietly {
+                val dst = File(cacheDir, "avatar_${Archive.sanitize(key, 30)}.jpg")
+                if (dst.exists() && dst.length() > 0) {
+                    AppState.avatarPath.value = dst.absolutePath
+                    return@quietly
+                }
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DouyinResolver.UA)
+                    .header("Referer", DouyinResolver.REFERER)
+                    .get()
+                    .build()
+                Http.client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body ?: return@use
+                    dst.outputStream().use { out -> body.byteStream().copyTo(out) }
+                }
+                if (dst.length() > 0) AppState.avatarPath.value = dst.absolutePath
+            }
+        }
     }
 
     /** 封面图落到 <场次目录>/xxx封面.jpg，失败无所谓 */
@@ -437,14 +477,19 @@ class MonitorService : Service() {
     }
 
     private fun sealAsync(flv: File) {
+        pendingSeals.incrementAndGet()
         scope.launch(Dispatchers.IO) {
-            val mp4 = File(flv.parentFile, flv.nameWithoutExtension + ".mp4")
-            val ok = Sealer.seal(flv, mp4)
-            if (ok) {
-                AppState.log("已封片 ${mp4.name}（${mp4.length() / 1024 / 1024}MB）")
-                quietly { flv.delete() }
-            } else {
-                AppState.log("封片失败，保留 ${flv.name}")
+            try {
+                val mp4 = File(flv.parentFile, flv.nameWithoutExtension + ".mp4")
+                val ok = Sealer.seal(flv, mp4)
+                if (ok) {
+                    AppState.log("已封片 ${mp4.name}（${mp4.length() / 1024 / 1024}MB）")
+                    quietly { flv.delete() }
+                } else {
+                    AppState.log("封片失败，保留 ${flv.name}")
+                }
+            } finally {
+                pendingSeals.decrementAndGet()
             }
         }
     }
@@ -531,15 +576,30 @@ class MonitorService : Service() {
     // ---------------------------------------------------------------- 收尾
 
     private fun shutdown() {
+        if (stopping) return
+        stopping = true
         running = false
-        quietly { activeCall?.cancel() }
-        mainJob?.cancel()
-        tickerJob?.cancel()
         releaseLocks()
-        AppState.status.value = "已停止"
         AppState.living.value = false
-        AppState.log("已停止监听")
-        quietly { stopForeground(STOP_FOREGROUND_REMOVE) }
-        stopSelf()
+        AppState.status.value = "停止中…"
+        AppState.log("正在停止：等待当前分段封片")
+        // 只打断读流，让录制协程自己把这一段 close 掉并交给封片，不要 cancel 它
+        quietly { activeCall?.cancel() }
+        tickerJob?.cancel()
+
+        scope.launch {
+            // 1) 等主循环退出（它会写好"第 N 段结束"并把 flv 交给封片）
+            withTimeoutOrNull(30_000) { mainJob?.join() }
+            // 2) 等封片跑完：200MB 转封装大约几十秒，给足 3 分钟
+            var waited = 0L
+            while (pendingSeals.get() > 0 && waited < 180_000) {
+                delay(500)
+                waited += 500
+            }
+            AppState.status.value = "已停止"
+            AppState.log("已停止监听")
+            quietly { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+        }
     }
 }
