@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -703,20 +704,23 @@ private fun RoomCard(
                         runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
                     }
                 }
+                // 封面：按 PC 端「单列卡片」样式（.lml-main 竖排时的 .lml-cover）——
+                // 通栏一个人占一行，完整展示不裁剪（contain），高度随图自适应，
+                // 最短 8rem、最长 26rem 封顶，竖屏封面不会把卡片撑到看不见信息
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(132.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF14161C)),
+                        .background(Color(0xFF14161C))
+                        .heightIn(min = 128.dp, max = 416.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (bmp != null) {
                         Image(
                             bitmap = bmp,
                             contentDescription = "直播间封面",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         // 文案跟着状态走：没点监听就说「未开启监听」，别把「没在监听」说成「主播没开播」
