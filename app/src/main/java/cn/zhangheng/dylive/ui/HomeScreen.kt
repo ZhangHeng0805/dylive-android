@@ -91,6 +91,8 @@ fun HomeScreen() {
     var parseError by remember { mutableStateOf("") }
     // 运行日志默认折叠，点标题展开；状态放这儿，滚出屏幕也不丢
     var logsOpen by remember { mutableStateOf(false) }
+    // 解析成功但当前正在监听/录制：先挂起，等二次确认后再真正换房间
+    var pendingRid by remember { mutableStateOf("") }
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -373,6 +375,22 @@ fun HomeScreen() {
         }
     }
 
+    // 真正落地房间切换：写 prefs、记日志、拉起监听（服务里检测到房间号变了会先给当前这场收尾）
+    fun switchRoom(id: String, prev: String) {
+        val from = AppState.nickName.value.ifBlank { prev }
+        rid = id
+        Prefs.webRid = id
+        when {
+            prev.isBlank() -> AppState.log("新增监听：$id")
+            prev == id -> AppState.log("监听直播间未变：$id")
+            else -> AppState.log("切换直播间：$from → $id")
+        }
+        if (prev == id && prev.isNotBlank()) {
+            Toast.makeText(ctx, "已经是这个直播间，已重新开始监听", Toast.LENGTH_SHORT).show()
+        }
+        MonitorService.start(ctx)
+    }
+
     if (showAdd) {
         // 本版只监听一个直播间：已有房间时「新增」其实是替换，必须在对话框里讲清楚
         val hasRoom = Prefs.webRid.isNotBlank() || rid.isNotBlank()
@@ -455,20 +473,15 @@ fun HomeScreen() {
                                 is RoomInput.Result.Ok -> {
                                     val id = r.rid
                                     val prev = Prefs.webRid
-                                    rid = id
-                                    Prefs.webRid = id
                                     draftInput = ""
                                     parseError = ""
                                     showAdd = false
-                                    when {
-                                        prev.isBlank() -> AppState.log("新增监听：$id")
-                                        prev == id -> AppState.log("监听直播间未变：$id")
-                                        else -> AppState.log("切换直播间：$curLabel → $id")
+                                    // 监听中/录制中直接换房间会打断当前任务，先弹二次确认
+                                    if (prev.isNotBlank() && prev != id && (monitoring || recording)) {
+                                        pendingRid = id
+                                    } else {
+                                        switchRoom(id, prev)
                                     }
-                                    if (prev == id && prev.isNotBlank()) {
-                                        Toast.makeText(ctx, "已经是这个直播间，已重新开始监听", Toast.LENGTH_SHORT).show()
-                                    }
-                                    MonitorService.start(ctx)
                                 }
                             }
                         }
@@ -478,6 +491,45 @@ fun HomeScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { if (!parsing) showAdd = false }) { Text("取消") }
+            }
+        )
+    }
+
+    // 替换二次确认：只有当前正在监听/录制时才会走到这里
+    if (pendingRid.isNotBlank()) {
+        val fromLabel = nick.ifBlank { Prefs.webRid }.ifBlank { "当前直播间" }
+        AlertDialog(
+            onDismissRequest = { pendingRid = "" },
+            title = { Text(if (recording) "确认停止录制并替换？" else "确认替换直播间？") },
+            text = {
+                Column {
+                    Text(
+                        if (recording) {
+                            "正在录制「$fromLabel」。替换会先收尾保存当前录像并停止录制，再切到新直播间；已写入的视频保留。"
+                        } else {
+                            "正在监听「$fromLabel」。替换会停止当前监听并清空本场信息（开播时间、在线人数、清晰度等），再切到新直播间。"
+                        },
+                        fontSize = 12.sp,
+                        color = Panel.Text
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("新直播间：$pendingRid", fontSize = 11.sp, color = Panel.Primary)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = pendingRid
+                    pendingRid = ""
+                    switchRoom(target, Prefs.webRid)
+                }) {
+                    Text(
+                        if (recording) "停止录制并切换" else "确认替换",
+                        color = if (recording) Panel.Danger else Panel.Primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRid = "" }) { Text("取消，保持当前直播间") }
             }
         )
     }
