@@ -17,6 +17,7 @@ import java.util.Locale
  *     【主播名】抖音直播录制yyyy-MM-dd HH-mm-ss[标题]-part2.flv → .mp4
  *     yyyy-MM-dd HH-mm-ss监听.log
  *     yyyy-MM-dd HH-mm-ss封面.jpg
+ *     截图/【主播名】抖音直播截帧yyyy-MM-dd HH-mm-ss.jpg
  * ```
  */
 object Archive {
@@ -24,6 +25,9 @@ object Archive {
     /** 与 PC 端 Constant.Application 同名，导出的文件夹能直接合并 */
     const val APP_DIR = "【星曦向荣】直播监听工具"
     const val PLATFORM = "抖音"
+
+    /** 截图子目录：<日期>/截图/ —— 纯享播放的截帧单独放这儿，不和录像、封面、日志混在一起 */
+    const val SHOT_DIR = "截图"
 
     private const val UNKNOWN_NICK = "未知主播"
 

@@ -282,7 +282,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
         val at = System.currentTimeMillis()
         val nickName = AppState.nickName.value
         scope.launch(Dispatchers.IO) {
-            val dir = Archive.sessionDir(nickName, rid, at)
+            // 截图单独放「截图」子目录，免得和录像、封面、日志混在一起
+            val dir = File(Archive.sessionDir(nickName, rid, at), Archive.SHOT_DIR)
             val name = "【${Archive.sanitize(nickName.ifBlank { "未知主播" }, 40)}】" +
                     "抖音直播截帧${Archive.fileTime(at)}.jpg"
             val file = File(dir, name)
@@ -303,7 +304,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             }
             withContext(Dispatchers.Main) {
                 if (ok) {
-                    Toast.makeText(ctx, "已保存到相册「Download/【星曦向荣】…」，文件：$name", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "已保存到相册「Download/【星曦向荣】…/截图」，文件：$name", Toast.LENGTH_LONG).show()
                     AppState.log("截帧：$name（${dir.absolutePath}）")
                 } else {
                     Toast.makeText(ctx, "截帧保存失败", Toast.LENGTH_SHORT).show()
