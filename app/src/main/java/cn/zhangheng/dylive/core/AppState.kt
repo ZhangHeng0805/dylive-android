@@ -20,6 +20,9 @@ object AppState {
 
     /** 是否正在监听（轮询房间状态），和"录制"是两个独立开关 */
     val monitoring = MutableStateFlow(false)
+
+    /** 用户是否点了「开始录制」（可能还在等开播），和 recording（真的在写文件）区分 */
+    val recordWanted = MutableStateFlow(false)
     val logs = MutableStateFlow<List<String>>(emptyList())
 
     /** 本场录像目录（【星曦向荣】直播监听工具/抖音/主播[房间号]/日期） */

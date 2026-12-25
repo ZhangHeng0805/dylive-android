@@ -100,6 +100,12 @@ class MonitorService : Service() {
     @Volatile
     private var recordWanted = false
 
+    /** 同一份意图同步给界面，按钮才能合并成「开始录制 / 停止录制」一个键 */
+    private fun setRecordWanted(v: Boolean) {
+        recordWanted = v
+        AppState.recordWanted.value = v
+    }
+
     /** 正在优雅停止：等主循环收尾、等封片跑完，再真正 stopSelf */
     @Volatile
     private var stopping = false
@@ -206,12 +212,12 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                recordWanted = false
+                setRecordWanted(false)
                 shutdown()
                 return START_NOT_STICKY
             }
             ACTION_STOP_RECORD -> {
-                recordWanted = false
+                setRecordWanted(false)
                 if (AppState.recording.value) {
                     AppState.status.value = "停止录制中…"
                     AppState.log("停止录制：当前分段封片后继续监听")
@@ -227,7 +233,7 @@ class MonitorService : Service() {
                 updateNotification()
                 return START_STICKY
             }
-            ACTION_START_RECORD -> recordWanted = true
+            ACTION_START_RECORD -> setRecordWanted(true)
         }
 
         startForeground(NOTIF_ID, buildNotification("启动中…"))
@@ -256,6 +262,9 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         running = false
+        setRecordWanted(false)
+        AppState.monitoring.value = false
+        AppState.recording.value = false
         quietly { activeCall?.cancel() }
         unwatchNetwork()
         releaseLocks()
@@ -706,7 +715,7 @@ class MonitorService : Service() {
         if (stopping) return
         stopping = true
         running = false
-        recordWanted = false
+        setRecordWanted(false)
         releaseLocks()
         AppState.living.value = false
         AppState.status.value = "停止中…"

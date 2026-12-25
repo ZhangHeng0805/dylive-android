@@ -28,14 +28,19 @@ object Archive {
     private const val UNKNOWN_NICK = "未知主播"
 
     /**
-     * 公共目录放录像，PC 上直接用数据线/读卡器就能进 `【星曦向荣】直播监听工具` 找文件。
+     * 公共目录放录像：直接落在系统「下载 / Download」下，文件管理器、数据线都能直接看到。
      * Android 11 起要「所有文件访问」权限（MANAGE_EXTERNAL_STORAGE）；
      * 没授权时退回应用专属目录，保证照样能录，不因为权限问题丢场。
      */
     fun hasAllFiles(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 
-    fun publicRoot(): File = File(Environment.getExternalStorageDirectory(), APP_DIR)
+    /** /storage/emulated/0/Download/【星曦向荣】直播监听工具 */
+    @Suppress("DEPRECATION") // 公共下载目录只能这样取，新 API 必须过 MediaStore，写大文件反而更绕
+    fun publicRoot(): File = File(
+        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+        APP_DIR
+    )
 
     fun privateRoot(): File =
         File(App.ctx().getExternalFilesDir(null) ?: App.ctx().filesDir, APP_DIR)
@@ -77,4 +82,50 @@ object Archive {
     fun logFile(dir: File, base: String): File = File(dir, "$base" + "监听.log")
 
     fun coverFile(dir: File, base: String): File = File(dir, "$base" + "封面.jpg")
+
+    // ------------------------------------------------------------ 用系统文件管理器打开
+
+    private const val EXTERNAL_STORAGE_PROVIDER = "com.android.externalstorage.documents"
+    private const val MIME_DIR = "vnd.android.document/directory"
+
+    /**
+     * 打开某个目录到系统文件管理器。
+     *
+     * 第三方 App 直接 VIEW `content://.../document/...` 会被 SecurityException 拦掉，
+     * 必须先用 SAF（ACTION_OPEN_DOCUMENT_TREE）拿到 Download 的持久授权；有授权后才能拼出
+     * 子目录的 document uri 直达。没授权（tree=null）直接返回 false，由调用方走内置目录页。
+     */
+    fun openInFileManager(ctx: android.content.Context, tree: android.net.Uri?, dir: File): Boolean {
+        if (tree == null) return false
+        val abs = dir.absolutePath
+        val treeDocId = runCatching {
+            android.provider.DocumentsContract.getTreeDocumentId(tree)
+        }.getOrNull() ?: return false
+        val base = docIdToPath(treeDocId) ?: return false
+        if (abs != base && !abs.startsWith("$base/")) return false
+
+        val rel = abs.removePrefix(base).trimStart('/')
+        val docId = if (rel.isEmpty()) treeDocId else "$treeDocId/$rel"
+        val sub = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+        if (tryView(ctx, sub)) return true
+        // 子目录打不开就退到授权的根目录，用户自己再点进去
+        val root = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, treeDocId)
+        return tryView(ctx, root)
+    }
+
+    private fun tryView(ctx: android.content.Context, uri: android.net.Uri): Boolean {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, MIME_DIR)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return runCatching { ctx.startActivity(intent) }.isSuccess
+    }
+
+    /** SAF 的 documentId 形如 `primary:Download/xx`，转回真实路径 */
+    private fun docIdToPath(docId: String): String? {
+        val prefix = "primary:"
+        if (!docId.startsWith(prefix)) return null
+        val rest = docId.removePrefix(prefix).trim('/')
+        val root = Environment.getExternalStorageDirectory().absolutePath
+        return if (rest.isEmpty()) root else "$root/$rest"
+    }
 }

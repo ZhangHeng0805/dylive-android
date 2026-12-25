@@ -25,4 +25,9 @@ object Prefs {
     fun pollDelay(): Long = pollSec * 1000L
 
     fun idleDelay(): Long = idleSec * 1000L
+
+    /** SAF 授权过的目录（一般是 Download），拿到后才能一键用文件管理器打开录像目录 */
+    var archiveTreeUri: String
+        get() = sp.getString("archive_tree", "") ?: ""
+        set(v) = sp.edit().putString("archive_tree", v).apply()
 }

@@ -58,7 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
+import cn.zhangheng.dylive.ArchiveActivity
 import cn.zhangheng.dylive.WebFallbackActivity
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
@@ -66,7 +66,6 @@ import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.delay
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,6 +85,7 @@ fun HomeScreen() {
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
     val recording by AppState.recording.collectAsState()
+    val recordWanted by AppState.recordWanted.collectAsState()
     val monitoring by AppState.monitoring.collectAsState()
     val bytes by AppState.bytes.collectAsState()
     val quality by AppState.quality.collectAsState()
@@ -218,6 +218,7 @@ fun HomeScreen() {
                     online = online,
                     living = living,
                     recording = recording,
+                    recordWanted = recordWanted,
                     monitoring = monitoring,
                     quality = quality,
                     status = status,
@@ -237,18 +238,19 @@ fun HomeScreen() {
                             MonitorService.start(ctx)
                         }
                     },
-                    onStopMonitor = { MonitorService.stop(ctx) },
-                    onStartRecord = {
+                    onStopMonitor = { MonitorService.stop(ctx) },                    onToggleRecord = {
                         if (rid.isBlank()) {
                             draftRid = ""
                             showAdd = true
                         } else {
                             Prefs.webRid = rid
-                            MonitorService.startRecord(ctx)
+                            if (recordWanted) MonitorService.stopRecord(ctx)
+                            else MonitorService.startRecord(ctx)
                         }
                     },
-                    onStopRecord = { MonitorService.stopRecord(ctx) },
-                    onExport = { shareNewest(ctx) }
+                    onOpenDir = {
+                        ctx.startActivity(Intent(ctx, ArchiveActivity::class.java))
+                    }
                 )
             }
 
@@ -363,6 +365,7 @@ private fun RoomCard(
     online: String,
     living: Boolean,
     recording: Boolean,
+    recordWanted: Boolean,
     monitoring: Boolean,
     quality: String,
     status: String,
@@ -375,9 +378,8 @@ private fun RoomCard(
     avatar: Bitmap?,
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
-    onStartRecord: () -> Unit,
-    onStopRecord: () -> Unit,
-    onExport: () -> Unit
+    onToggleRecord: () -> Unit,
+    onOpenDir: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -442,18 +444,21 @@ private fun RoomCard(
                 Pill(
                     text = when {
                         recording -> "录制中"
+                        recordWanted -> "待录"
                         living -> "直播中"
                         monitoring -> "监听中"
                         else -> "未监听"
                     },
                     bg = when {
                         recording -> Color(0xFFFDECEF)
+                        recordWanted -> Color(0xFFFFF7E6)
                         living -> Color(0xFFE8F7EC)
                         monitoring -> Color(0xFFEEF2FF)
                         else -> Color(0xFFF1F3F5)
                     },
                     fg = when {
                         recording -> Color(0xFFE0245E)
+                        recordWanted -> Color(0xFFB45309)
                         living -> Color(0xFF1F9254)
                         monitoring -> Color(0xFF2E6BE6)
                         else -> Color(0xFF6B7280)
@@ -523,6 +528,7 @@ private fun RoomCard(
                 Text(
                     when {
                         recording -> "正在录制"
+                        recordWanted -> "等待开播录制"
                         monitoring -> "仅监听"
                         else -> "未录制"
                     },
@@ -530,6 +536,7 @@ private fun RoomCard(
                     fontWeight = FontWeight.Medium,
                     color = when {
                         recording -> Color(0xFFE0245E)
+                        recordWanted -> Color(0xFFB45309)
                         monitoring -> Color(0xFF2E6BE6)
                         else -> Color(0xFF6B7280)
                     }
@@ -559,39 +566,32 @@ private fun RoomCard(
 
             Spacer(Modifier.height(10.dp))
 
-            // 监听、录制各自独立启停，避免"想停录却把监听也停了"
+            // 监听、录制各自一个键：没开就是"开始…"，开着就是"停止…"，互斥不会点错
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onStartMonitor,
-                    enabled = !monitoring,
-                    modifier = Modifier.weight(1f)
-                ) { Text("开始监听", fontSize = 13.sp) }
-                OutlinedButton(
-                    onClick = onStopMonitor,
-                    enabled = monitoring,
-                    modifier = Modifier.weight(1f)
-                ) { Text("停止监听", fontSize = 13.sp, color = Color(0xFFE0245E)) }
+                if (monitoring) {
+                    OutlinedButton(onClick = onStopMonitor, modifier = Modifier.weight(1f)) {
+                        Text("停止监听", fontSize = 13.sp, color = Color(0xFFE0245E))
+                    }
+                } else {
+                    Button(onClick = onStartMonitor, modifier = Modifier.weight(1f)) {
+                        Text("开始监听", fontSize = 13.sp)
+                    }
+                }
+                if (recordWanted) {
+                    OutlinedButton(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
+                        Text("停止录制", fontSize = 13.sp, color = Color(0xFFE0245E))
+                    }
+                } else {
+                    Button(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
+                        Text("开始录制", fontSize = 13.sp)
+                    }
+                }
             }
 
             Spacer(Modifier.height(8.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onStartRecord,
-                    enabled = !recording,
-                    modifier = Modifier.weight(1f)
-                ) { Text("开始录制", fontSize = 13.sp) }
-                OutlinedButton(
-                    onClick = onStopRecord,
-                    enabled = recording,
-                    modifier = Modifier.weight(1f)
-                ) { Text("停止录制", fontSize = 13.sp, color = Color(0xFFE0245E)) }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
-                Text("导出录像", fontSize = 13.sp)
+            OutlinedButton(onClick = onOpenDir, modifier = Modifier.fillMaxWidth()) {
+                Text("打开录像目录", fontSize = 13.sp)
             }
         }
     }
@@ -646,26 +646,5 @@ private fun openStorageSettings(ctx: Context) {
     }
     if (runCatching { ctx.startActivity(intent) }.isFailure) {
         Toast.makeText(ctx, "未找到存储权限设置页", Toast.LENGTH_SHORT).show()
-    }
-}
-
-/** 把最新一个录像文件分享出去（微信/文件管理器/网盘都行） */
-private fun shareNewest(ctx: Context) {
-    val root = Archive.root()
-    val newest = root.walkTopDown()
-        .filter { it.isFile && (it.extension == "mp4" || it.extension == "flv") }
-        .maxByOrNull { it.lastModified() }
-    if (newest == null) {
-        Toast.makeText(ctx, "还没有录像文件", Toast.LENGTH_SHORT).show()
-        return
-    }
-    val uri: Uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(newest.absolutePath))
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "video/*"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    if (runCatching { ctx.startActivity(Intent.createChooser(send, "导出录像")) }.isFailure) {
-        Toast.makeText(ctx, "没有可用的分享应用", Toast.LENGTH_SHORT).show()
     }
 }
