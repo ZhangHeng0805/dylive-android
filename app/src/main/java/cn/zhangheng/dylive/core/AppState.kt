@@ -33,6 +33,9 @@ object AppState {
     val bytes = MutableStateFlow(0L)
     val quality = MutableStateFlow("-")
 
+    /** 录制时实时解析出来的流规格（分辨率/帧率/编码/码率），每秒刷新一次 */
+    val spec = MutableStateFlow(StreamSpec())
+
     val nickName = MutableStateFlow("")
     val title = MutableStateFlow("")
     val coverUrl = MutableStateFlow("")

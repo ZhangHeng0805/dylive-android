@@ -20,6 +20,7 @@
 | 取流地址（B 路兜底） | 「兜底取流」按钮打开真实 WebView 加载直播间，拦截页面自己发出的 flv 请求；抓到的地址会被服务立刻使用 |
 | 录制 | OkHttp 直写 flv 原始字节，不解码（CPU 接近 0）；每 10 分钟或 500MB 切一段 |
 | 纯享播放 | 对齐 PC 端房卡的「纯享播放」：直播中才露出按钮，ExoPlayer 直接播接口给的 flv 直播流，不加载抖音网页、没有弹幕和页面杂项；底部按中文档位切清晰度（蓝光/超清/高清/标清…），切档会重设 MediaSource 并自动重建一次解码器，选过的档位记在 `play_quality` 里 |
+| 实时流规格 | 录制和播放时都显示流规格：`1920x1440 · 25fps · H.264 High · 6.12Mbps · AAC 48.0kHz 立体声`。录制侧用 `FlvProbe` 增量解析 FLV 标签（SPS 取宽高/profile、AAC config 取采样率/声道、视频 tag 时间戳实测帧率、最近 1 秒写入字节算码率），全程不解码；播放侧取 ExoPlayer 的 Format，帧率用真实渲染帧数、码率用实际下载字节统计 |
 | 断流重连 | 读流 30s 无数据视为断流 → 重新取地址 → 退避 3/6/9…30s，连续 10 次失败收场 |
 | 封片 | 每段录完用系统 `MediaExtractor + MediaMuxer` 转 mp4（不重编码、不引 ffmpeg），成功后删 flv |
 | 保活 | `specialUse` 前台服务 + `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF` + 常驻通知（带「停止录制」「停止监听」两个动作） |

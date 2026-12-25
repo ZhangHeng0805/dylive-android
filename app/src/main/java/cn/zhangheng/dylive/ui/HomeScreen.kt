@@ -69,6 +69,7 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -95,6 +96,7 @@ fun HomeScreen() {
     val monitoring by AppState.monitoring.collectAsState()
     val bytes by AppState.bytes.collectAsState()
     val quality by AppState.quality.collectAsState()
+    val spec by AppState.spec.collectAsState()
     val logs by AppState.logs.collectAsState()
     val sessionDir by AppState.sessionDir.collectAsState()
     val nick by AppState.nickName.collectAsState()
@@ -219,6 +221,7 @@ fun HomeScreen() {
                     recordWanted = recordWanted,
                     monitoring = monitoring,
                     quality = quality,
+                    spec = spec,
                     status = status,
                     bytes = bytes,
                     startAt = startAt,
@@ -379,6 +382,7 @@ private fun RoomCard(
     recordWanted: Boolean,
     monitoring: Boolean,
     quality: String,
+    spec: StreamSpec,
     status: String,
     bytes: Long,
     startAt: Long,
@@ -573,8 +577,22 @@ private fun RoomCard(
                 )
             }
 
-            if (sessionDir != null) {
+            // 录制中实时显示流规格：分辨率 · 帧率 · 编码 · 实测码率 · 音频
+            if (recording && !spec.isEmpty) {
                 Spacer(Modifier.height(6.dp))
+                Text(
+                    "流规格：${spec.text()}",
+                    fontSize = 11.sp,
+                    color = Color(0xFF4B5563),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFF8F9FB))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            if (sessionDir != null) {                Spacer(Modifier.height(6.dp))
                 Text(
                     "保存路径：$sessionDir",
                     fontSize = 10.sp,

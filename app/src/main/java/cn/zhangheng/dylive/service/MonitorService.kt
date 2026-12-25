@@ -18,10 +18,12 @@ import androidx.core.content.ContextCompat
 import cn.zhangheng.dylive.MainActivity
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
+import cn.zhangheng.dylive.core.FlvProbe
 import cn.zhangheng.dylive.core.Http
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.record.Sealer
 import cn.zhangheng.dylive.record.SegmentWriter
@@ -387,6 +389,7 @@ class MonitorService : Service() {
         AppState.sessionDir.value = dir.absolutePath
         AppState.startAt.value = openedAt
         AppState.bytes.value = 0L
+        AppState.spec.value = StreamSpec()
         AppState.nickName.value = nick
         AppState.title.value = title
         AppState.coverUrl.value = first?.coverUrl.orEmpty()
@@ -575,7 +578,10 @@ class MonitorService : Service() {
                     val input = resp.body?.byteStream() ?: return@use
 
                     SegmentWriter(file).use { writer ->
+                        val probe = FlvProbe()
                         val buf = ByteArray(BUF_SIZE)
+                        var lastSpecAt = System.currentTimeMillis()
+                        var lastSpecBytes = 0L
                         while (running && recordWanted) {
                             val n = try {
                                 input.read(buf)
@@ -585,7 +591,17 @@ class MonitorService : Service() {
                             }
                             if (n <= 0) break
                             writer.write(buf, n)
+                            probe.feed(buf, n)
                             AppState.bytes.value += n.toLong()
+                            // 每秒把「分辨率/帧率/编码/码率」刷到界面；码率取最近一秒写入量，才是实时值
+                            val now = System.currentTimeMillis()
+                            if (now - lastSpecAt >= 1000) {
+                                val dt = maxOf(1L, now - lastSpecAt)
+                                val kbps = ((writer.bytes - lastSpecBytes) * 8 / dt).toInt()
+                                lastSpecAt = now
+                                lastSpecBytes = writer.bytes
+                                AppState.spec.value = probe.snapshot(kbps)
+                            }
                             if (writer.bytes >= MAX_SEG_BYTES || writer.elapsedMs >= MAX_SEG_MS) {
                                 reason = StopReason.SEGMENT_FULL
                                 break

@@ -3,6 +3,7 @@ package cn.zhangheng.dylive
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -52,19 +53,25 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Format
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
+import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.resolve.DouyinResolver
 import cn.zhangheng.dylive.resolve.StreamOption
 import kotlinx.coroutines.Job
@@ -119,6 +126,11 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     var playing by remember { mutableStateOf(true) }
     var showBar by remember { mutableStateOf(true) }
 
+    /** 实时流规格：分辨率/帧率/编码从播放器 Format 取，帧率用真实渲染帧数统计，码率用实际下载字节算 */
+    var spec by remember { mutableStateOf(StreamSpec()) }
+    val frameCounter = remember { longArrayOf(0) }
+    val loadBytes = remember { longArrayOf(0) }
+
     val nick by AppState.nickName.collectAsState()
     val title by AppState.title.collectAsState()
 
@@ -126,6 +138,24 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
         ExoPlayer.Builder(ctx).build().apply {
             playWhenReady = true
             repeatMode = Player.REPEAT_MODE_OFF
+        }
+    }
+
+    // 数据源每传一段字节就累加，1 秒结算一次 → 就是直播流的实时码率
+    val transfer = remember {
+        object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onBytesTransferred(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+                bytesTransferred: Int
+            ) {
+                loadBytes[0] += bytesTransferred
+            }
+
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
         }
     }
 
@@ -147,6 +177,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             }
             val ds = DefaultHttpDataSource.Factory()
                 .setUserAgent(DouyinResolver.UA)
+                .setTransferListener(transfer)
                 .setDefaultRequestProperties(
                     mapOf(
                         "Referer" to "https://live.douyin.com/$rid",
@@ -212,9 +243,41 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             }
         }
         exo.addListener(listener)
+        val frameListener = VideoFrameMetadataListener { _, _, _, _ -> frameCounter[0]++ }
+        exo.setVideoFrameMetadataListener(frameListener)
         onDispose {
+            exo.setVideoFrameMetadataListener(VideoFrameMetadataListener { _, _, _, _ -> })
             exo.removeListener(listener)
             exo.release()
+        }
+    }
+
+    // 每秒刷一次规格：分辨率/编码取播放器解出的 Format，帧率=实际渲染帧数，码率=实际下载字节
+    LaunchedEffect(exo) {
+        var last = SystemClock.elapsedRealtime()
+        while (true) {
+            delay(1000)
+            val now = SystemClock.elapsedRealtime()
+            val dt = maxOf(1L, now - last)
+            last = now
+            val frames = frameCounter[0]
+            val bytes = loadBytes[0]
+            frameCounter[0] = 0
+            loadBytes[0] = 0
+            val v = exo.videoFormat
+            val a = exo.audioFormat
+            val measuredFps = Math.round(frames * 1000.0 / dt).toInt()
+            spec = StreamSpec(
+                width = v?.width?.takeIf { it > 0 } ?: 0,
+                height = v?.height?.takeIf { it > 0 } ?: 0,
+                fps = measuredFps.takeIf { it in 1..120 }
+                    ?: v?.frameRate?.toInt()?.takeIf { it in 1..120 } ?: 0,
+                videoCodec = videoCodecName(v),
+                audioCodec = if (a != null) "AAC" else "",
+                sampleRate = a?.sampleRate ?: 0,
+                channels = a?.channelCount ?: 0,
+                kbps = (bytes * 8 / dt).toInt()
+            )
         }
     }
 
@@ -287,52 +350,76 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 }
             }
 
-            // ---------------- 顶部：返回 + 主播信息 + 播放/暂停 ----------------
-            if (showBar) {
-                Row(
+            // ---------------- 顶部：规格条（常驻）+ 控制栏 ----------------
+            Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                // 实时规格：清晰度 ｜ 分辨率 · 帧率 · 编码 · 实时码率 · 音频
+                val specText = buildString {
+                    append(Quality.zh(currentCode))
+                    if (!spec.isEmpty) {
+                        append(" ｜ ")
+                        append(spec.text())
+                    } else {
+                        append(" ｜ 识别中…")
+                    }
+                }
+                Text(
+                    specText,
+                    color = Color(0xFFE5E7EB),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0x99000000))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "‹",
-                        color = Color.White,
-                        fontSize = 26.sp,
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+
+                if (showBar) {
+                    Row(
                         modifier = Modifier
-                            .clickable { onClose() }
-                            .padding(horizontal = 8.dp)
-                    )
-                    Column(Modifier.weight(1f)) {
+                            .fillMaxWidth()
+                            .background(Color(0x99000000))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            nick.ifBlank { "抖音直播间" },
+                            "‹",
                             color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 26.sp,
+                            modifier = Modifier
+                                .clickable { onClose() }
+                                .padding(horizontal = 8.dp)
                         )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                nick.ifBlank { "抖音直播间" },
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                title.ifBlank { "纯享播放" },
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            title.ifBlank { "纯享播放" },
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            if (playing) "⏸" else "▶",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            modifier = Modifier
+                                .clickable {
+                                    if (playing) exo.pause() else exo.play()
+                                    playing = !playing
+                                }
+                                .padding(horizontal = 10.dp)
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (playing) "⏸" else "▶",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        modifier = Modifier
-                            .clickable {
-                                if (playing) exo.pause() else exo.play()
-                                playing = !playing
-                            }
-                            .padding(horizontal = 10.dp)
-                    )
                 }
             }
 
@@ -385,6 +472,36 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             }
         }
     }
+}
+
+/** Format.codecs 例如 avc1.640028 / hvc1.1.6.L120.90 → 给界面看的编码名 */
+private fun videoCodecName(f: Format?): String {
+    if (f == null) return ""
+    val codecs = f.codecs.orEmpty()
+    val profileName = when {
+        codecs.startsWith("avc1") || codecs.startsWith("avc3") -> {
+            val hex = codecs.split('.').getOrNull(1)
+            when (hex?.toIntOrNull(16)) {
+                66 -> "Baseline"
+                77 -> "Main"
+                100 -> "High"
+                110 -> "High 10"
+                122 -> "High 4:2:2"
+                244 -> "High 4:4:4"
+                else -> ""
+            }
+        }
+        else -> ""
+    }
+    val base = when {
+        codecs.startsWith("avc1") || codecs.startsWith("avc3") -> "H.264"
+        codecs.startsWith("hvc1") || codecs.startsWith("hev1") -> "H.265"
+        codecs.startsWith("av01") -> "AV1"
+        f.sampleMimeType?.contains("avc") == true -> "H.264"
+        f.sampleMimeType?.contains("hevc") == true -> "H.265"
+        else -> ""
+    }
+    return listOf(base, profileName).filter { it.isNotBlank() }.joinToString(" ")
 }
 
 @Composable
