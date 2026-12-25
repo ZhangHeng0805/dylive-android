@@ -1,5 +1,6 @@
 package cn.zhangheng.dylive.core
 
+import android.graphics.Bitmap
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.text.SimpleDateFormat
@@ -16,9 +17,12 @@ object AppState {
     val status = MutableStateFlow("空闲")
     val living = MutableStateFlow(false)
     val recording = MutableStateFlow(false)
+
+    /** 是否正在监听（轮询房间状态），和"录制"是两个独立开关 */
+    val monitoring = MutableStateFlow(false)
     val logs = MutableStateFlow<List<String>>(emptyList())
 
-    /** 本场录像目录（Android/data/.../【星曦向荣】直播监听工具/抖音/主播[房间号]/日期） */
+    /** 本场录像目录（【星曦向荣】直播监听工具/抖音/主播[房间号]/日期） */
     val sessionDir = MutableStateFlow<String?>(null)
     val bytes = MutableStateFlow(0L)
     val quality = MutableStateFlow("-")
@@ -30,8 +34,11 @@ object AppState {
     /** 封面下好后的本地路径，UI 直接解码显示 */
     val coverPath = MutableStateFlow<String?>(null)
 
-    /** 主播头像本地路径（缓存目录，不进归档） */
-    val avatarPath = MutableStateFlow<String?>(null)
+    /** 主播头像：只在内存里给界面显示，不落盘、不进归档，进程结束就没了 */
+    val avatar = MutableStateFlow<Bitmap?>(null)
+
+    /** 直播间封面：同样只在内存显示；录制时另一份 jpg 落到场次目录（coverPath） */
+    val cover = MutableStateFlow<Bitmap?>(null)
     val online = MutableStateFlow("-")
     val startAt = MutableStateFlow(0L)
 

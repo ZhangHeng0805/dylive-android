@@ -2,7 +2,6 @@ package cn.zhangheng.dylive.core
 
 import android.content.Context
 import cn.zhangheng.dylive.App
-import java.io.File
 
 object Prefs {
 
@@ -26,7 +25,4 @@ object Prefs {
     fun pollDelay(): Long = pollSec * 1000L
 
     fun idleDelay(): Long = idleSec * 1000L
-
-    /** Android/data/<pkg>/files —— 免存储权限，可长期写大文件 */
-    fun recordRoot(): File = App.ctx().getExternalFilesDir(null) ?: App.ctx().filesDir
 }

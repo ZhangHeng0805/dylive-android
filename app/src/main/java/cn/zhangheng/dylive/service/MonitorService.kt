@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.wifi.WifiManager
@@ -19,6 +20,7 @@ import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Http
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.record.Sealer
 import cn.zhangheng.dylive.record.SegmentWriter
@@ -54,6 +56,8 @@ class MonitorService : Service() {
         private const val NOTIF_ID = 1001
         private const val ACTION_START = "cn.zhangheng.dylive.action.START"
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
+        private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
+        private const val ACTION_STOP_RECORD = "cn.zhangheng.dylive.action.STOP_RECORD"
 
         private const val MAX_SEG_BYTES = 500L * 1024 * 1024
         private const val MAX_SEG_MS = 10L * 60 * 1000
@@ -71,6 +75,18 @@ class MonitorService : Service() {
             val ok = runCatching { ctx.startService(intent) }.isSuccess
             if (!ok) quietly { ctx.stopService(Intent(ctx, MonitorService::class.java)) }
         }
+
+        /** 只开录制（监听没开就一起开），开播即录 */
+        fun startRecord(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_START_RECORD)
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+
+        /** 只停录制，监听继续跑 */
+        fun stopRecord(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_STOP_RECORD)
+            quietly { ctx.startService(intent) }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -79,6 +95,10 @@ class MonitorService : Service() {
 
     @Volatile
     private var running = false
+
+    /** 用户是否要录制；和 running（监听）分开，停止录制不影响监听 */
+    @Volatile
+    private var recordWanted = false
 
     /** 正在优雅停止：等主循环收尾、等封片跑完，再真正 stopSelf */
     @Volatile
@@ -95,12 +115,24 @@ class MonitorService : Service() {
 
     /** 网络可用次数：变一次说明网络刚恢复，等待中的轮询/退避立刻重试，不必干等 120s */
     private val netEpoch = AtomicLong(0)
+
+    /** 即时指令（例如刚点了"开始录制"）：让等待中的轮询马上醒来 */
+    private val wakeEpoch = AtomicLong(0)
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
     /** 当前这场录像的 xxx监听.log，格式与 PC 端一致 */
     @Volatile
     private var logFile: File? = null
     private val logLock = Any()
+
+    /** 头像只在内存里给界面看，按房间号记住上次加载的是谁，避免每轮轮询都重下 */
+    @Volatile
+    private var avatarKey = ""
+    private var avatarJob: Job? = null
+
+    @Volatile
+    private var coverKey = ""
+    private var coverJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +141,18 @@ class MonitorService : Service() {
         createChannel()
         watchNetwork()
         AppState.fileSink = ::appendLog
+        purgeAvatarCache()
+    }
+
+    /** 旧版本把头像落到 cache 里过，现在只在内存显示，历史文件顺手清掉 */
+    private fun purgeAvatarCache() {
+        scope.launch(Dispatchers.IO) {
+            quietly {
+                cacheDir.listFiles { f -> f.name.startsWith("avatar_") }?.forEach { f ->
+                    quietly { f.delete() }
+                }
+            }
+        }
     }
 
     private fun appendLog(line: String) {
@@ -139,15 +183,20 @@ class MonitorService : Service() {
         netCallback = null
     }
 
-    /** 等待 ms，期间网络恢复就提前返回（5s 粒度轮询标记，够用且不引额外协程通道） */
+    /** 等待 ms，期间网络恢复或收到即时指令就提前返回 */
     private suspend fun sleepOrNetwork(ms: Long) {
         val deadline = System.currentTimeMillis() + ms
+        val markNet = netEpoch.get()
+        val markWake = wakeEpoch.get()
         while (running) {
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) return
-            val mark = netEpoch.get()
-            delay(minOf(left, 5_000L))
-            if (netEpoch.get() != mark) {
+            delay(minOf(left, 1_000L))
+            if (wakeEpoch.get() != markWake) {
+                AppState.log("收到即时指令，立即重试")
+                return
+            }
+            if (netEpoch.get() != markNet) {
                 AppState.log("检测到网络恢复，立即重试")
                 return
             }
@@ -155,9 +204,30 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            shutdown()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                recordWanted = false
+                shutdown()
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_RECORD -> {
+                recordWanted = false
+                if (AppState.recording.value) {
+                    AppState.status.value = "停止录制中…"
+                    AppState.log("停止录制：当前分段封片后继续监听")
+                    quietly { activeCall?.cancel() }
+                } else {
+                    AppState.log("当前没有在录制")
+                }
+                if (!running) {
+                    AppState.recording.value = false
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                updateNotification()
+                return START_STICKY
+            }
+            ACTION_START_RECORD -> recordWanted = true
         }
 
         startForeground(NOTIF_ID, buildNotification("启动中…"))
@@ -175,6 +245,11 @@ class MonitorService : Service() {
                     updateNotification()
                 }
             }
+            if (intent?.action == ACTION_START_RECORD) AppState.log("已开启录制：开播即录")
+        } else if (intent?.action == ACTION_START_RECORD) {
+            AppState.log("已开启录制：开播即录")
+            wakeEpoch.incrementAndGet()
+            updateNotification()
         }
         return START_STICKY
     }
@@ -199,39 +274,66 @@ class MonitorService : Service() {
         }
         AppState.log("开始监听 $webRid，探测间隔 ${Prefs.pollSec}s")
         AppState.webRid.value = webRid
+        AppState.monitoring.value = true
+        AppState.log(
+            if (Archive.hasAllFiles()) "归档目录：${Archive.root().absolutePath}"
+            else "未开启「所有文件访问」，录像先存 ${Archive.root().absolutePath}"
+        )
 
         var failCount = 0
+        var liveLogged = false
+
         while (running) {
-            // 兜底页抓到的地址优先用
+            // 兜底页抓到的地址：只有在要录制时才用
             val manual = AppState.takeStreamUrl()
-            if (manual != null) {
+            if (manual != null && recordWanted) {
                 AppState.log("使用兜底地址开录")
                 recordSession(webRid, null, manual)
+                AppState.living.value = false
+                AppState.quality.value = "-"
+                AppState.status.value = if (running) "等待开播" else "已停止"
                 continue
             }
 
             val r = DouyinResolver.resolve(webRid)
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
-                if (r.avatarUrl.isNotBlank()) downloadAvatar(r.avatarUrl, webRid)
+                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
+                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
+                // 未录制时也要把主播信息刷上来，界面才和 PC 面板一样有内容
+                if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
+                if (r.title.isNotBlank()) AppState.title.value = r.title
+                if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
                 AppState.living.value = true
-                AppState.quality.value = r.streams.first().quality
-                AppState.status.value = "录制中"
-                AppState.log(
-                    "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
-                )
-                recordSession(webRid, r, null)
-                AppState.living.value = false
-                AppState.quality.value = "-"
-                AppState.status.value = "等待开播"
-                AppState.log("本场结束，继续监听")
-                sleepOrNetwork(Prefs.idleDelay())
+                AppState.quality.value = Quality.zh(r.streams.first().quality)
+                if (!liveLogged) {
+                    AppState.log(
+                        "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
+                    )
+                    liveLogged = true
+                }
+
+                if (recordWanted) {
+                    recordSession(webRid, r, null)
+                    AppState.living.value = false
+                    AppState.quality.value = "-"
+                    AppState.status.value = if (running) "等待开播" else "已停止"
+                    AppState.log(if (recordWanted) "本场结束，继续监听" else "录制已停止，继续监听")
+                    liveLogged = false
+                } else {
+                    // 只监听不录制：照样按间隔轮询，等用户点"开始录制"
+                    AppState.status.value = "直播中（未录制）"
+                    updateNotification()
+                    sleepOrNetwork(Prefs.pollDelay())
+                }
             } else {
                 failCount++
+                liveLogged = false
                 AppState.living.value = false
                 AppState.status.value = "等待开播"
                 val why = r.error ?: "未知原因"
-                if (r.avatarUrl.isNotBlank()) downloadAvatar(r.avatarUrl, webRid)
+                if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
+                if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
                 if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
                 if (r.title.isNotBlank()) AppState.title.value = r.title
                 if (failCount == 1 || failCount % 10 == 0) {
@@ -241,6 +343,7 @@ class MonitorService : Service() {
                 sleepOrNetwork(Prefs.pollDelay())
             }
         }
+        AppState.monitoring.value = false
     }
 
     // ---------------------------------------------------------------- 录制
@@ -290,13 +393,13 @@ class MonitorService : Service() {
         var seg = 0
         var fails = 0
 
-        while (running) {
+        while (running && recordWanted) {
             val opt = current ?: break
             seg++
             val file = Archive.segmentFile(dir, base, seg)
             AppState.status.value = "录制中（第 $seg 段）"
             AppState.recording.value = true
-            AppState.log("开始第 $seg 段：${opt.quality}")
+            AppState.log("开始第 $seg 段：${Quality.zh(opt.quality)}")
 
             val reason = streamToFile(opt, file)
             val sizeMb = file.length() / 1024 / 1024
@@ -305,6 +408,7 @@ class MonitorService : Service() {
             if (file.length() > 200_000) sealAsync(file) else file.delete()
 
             if (!running) break
+            if (!recordWanted) break
             if (reason == StopReason.STOPPED) break
             if (reason == StopReason.SEGMENT_FULL) {
                 fails = 0
@@ -328,10 +432,11 @@ class MonitorService : Service() {
             }
 
             sleepOrNetwork(waitMs)
+            if (!running || !recordWanted) break
             val r = DouyinResolver.resolve(webRid)
             if (r.living && r.streams.isNotEmpty()) {
                 current = r.streams.first()
-                AppState.quality.value = current.quality
+                AppState.quality.value = Quality.zh(current.quality)
             } else if (r.retryable) {
                 // 网络/接口抖动不等于下播，保留旧地址继续按退避重连
                 AppState.log("取地址失败（$fails/$MAX_RETRY）：${r.error}")
@@ -347,31 +452,46 @@ class MonitorService : Service() {
         logFile = null
     }
 
-    /** 主播头像落到缓存目录，UI 那个圆形头像用；按房间号缓存，换房间才重下 */
-    private fun downloadAvatar(url: String, key: String) {
-        scope.launch(Dispatchers.IO) {
+    /** 主播头像只放内存给界面用，不写文件、不进归档；同一房间不重复下载 */
+    private fun loadAvatar(url: String, key: String) {
+        if (avatarKey == key && AppState.avatar.value != null) return
+        avatarKey = key
+        avatarJob?.cancel()
+        avatarJob = scope.launch(Dispatchers.IO) {
             quietly {
-                val dst = File(cacheDir, "avatar_${Archive.sanitize(key, 30)}.jpg")
-                if (dst.exists() && dst.length() > 0) {
-                    AppState.avatarPath.value = dst.absolutePath
-                    return@quietly
-                }
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", DouyinResolver.UA)
-                    .header("Referer", DouyinResolver.REFERER)
-                    .get()
-                    .build()
-                Http.client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use
-                    val body = resp.body ?: return@use
-                    dst.outputStream().use { out -> body.byteStream().copyTo(out) }
-                }
-                if (dst.length() > 0) AppState.avatarPath.value = dst.absolutePath
+                val bytes = fetchBytes(url) ?: return@quietly
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@quietly
+                AppState.avatar.value = bmp
             }
         }
     }
 
+    /** 直播间封面也放内存，未开录时界面照样有图，和 PC 面板一致 */
+    private fun loadCoverImage(url: String, key: String) {
+        if (url.isBlank()) return
+        if (coverKey == key && AppState.cover.value != null) return
+        coverKey = key
+        coverJob?.cancel()
+        coverJob = scope.launch(Dispatchers.IO) {
+            quietly {
+                val bytes = fetchBytes(url) ?: return@quietly
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@quietly
+                AppState.cover.value = bmp
+            }
+        }
+    }
+
+    private fun fetchBytes(url: String): ByteArray? {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", DouyinResolver.UA)
+            .header("Referer", DouyinResolver.REFERER)
+            .get()
+            .build()
+        return Http.client.newCall(req).execute().use { resp ->
+            if (resp.isSuccessful) resp.body?.bytes() else null
+        }
+    }
     /** 封面图落到 <场次目录>/xxx封面.jpg，失败无所谓 */
     private fun downloadCover(url: String, dst: File, nick: String) {
         if (url.isBlank()) return
@@ -421,7 +541,7 @@ class MonitorService : Service() {
 
                     SegmentWriter(file).use { writer ->
                         val buf = ByteArray(BUF_SIZE)
-                        while (running) {
+                        while (running && recordWanted) {
                             val n = try {
                                 input.read(buf)
                             } catch (e: Exception) {
@@ -436,7 +556,7 @@ class MonitorService : Service() {
                                 break
                             }
                         }
-                        if (!running) reason = StopReason.STOPPED
+                        if (!running || !recordWanted) reason = StopReason.STOPPED
                     }
                 }
             } catch (e: Exception) {
@@ -537,10 +657,12 @@ class MonitorService : Service() {
 
     private fun contentText(custom: String?): String {
         if (custom != null) return custom
-        return if (AppState.living.value) {
-            "录制中 · 已写 ${AppState.bytes.value / 1024 / 1024}MB · ${AppState.quality.value}"
-        } else {
-            "等待开播 · ${Prefs.webRid}"
+        return when {
+            AppState.recording.value ->
+                "录制中 · 已写 ${AppState.bytes.value / 1024 / 1024}MB · ${AppState.quality.value}"
+            AppState.living.value -> "直播中（未录制） · ${AppState.quality.value}"
+            AppState.monitoring.value -> "等待开播 · ${Prefs.webRid}"
+            else -> "已停止"
         }
     }
 
@@ -553,7 +675,11 @@ class MonitorService : Service() {
             this, 2, Intent(this, MonitorService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val stopRec = PendingIntent.getService(
+            this, 3, Intent(this, MonitorService::class.java).setAction(ACTION_STOP_RECORD),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("直播监听录制")
             .setContentText(text)
@@ -561,9 +687,10 @@ class MonitorService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(open)
-            .addAction(0, "停止", stop)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        if (AppState.recording.value) builder.addAction(0, "停止录制", stopRec)
+        builder.addAction(0, "停止监听", stop)
+        return builder.build()
     }
 
     private fun updateNotification(custom: String? = null) {
@@ -579,6 +706,7 @@ class MonitorService : Service() {
         if (stopping) return
         stopping = true
         running = false
+        recordWanted = false
         releaseLocks()
         AppState.living.value = false
         AppState.status.value = "停止中…"
@@ -597,6 +725,8 @@ class MonitorService : Service() {
                 waited += 500
             }
             AppState.status.value = "已停止"
+            AppState.monitoring.value = false
+            AppState.recording.value = false
             AppState.log("已停止监听")
             quietly { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()

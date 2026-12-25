@@ -1,5 +1,8 @@
 package cn.zhangheng.dylive.core
 
+import android.os.Build
+import android.os.Environment
+import cn.zhangheng.dylive.App
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,7 +27,20 @@ object Archive {
 
     private const val UNKNOWN_NICK = "未知主播"
 
-    fun root(): File = File(Prefs.recordRoot(), APP_DIR)
+    /**
+     * 公共目录放录像，PC 上直接用数据线/读卡器就能进 `【星曦向荣】直播监听工具` 找文件。
+     * Android 11 起要「所有文件访问」权限（MANAGE_EXTERNAL_STORAGE）；
+     * 没授权时退回应用专属目录，保证照样能录，不因为权限问题丢场。
+     */
+    fun hasAllFiles(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+    fun publicRoot(): File = File(Environment.getExternalStorageDirectory(), APP_DIR)
+
+    fun privateRoot(): File =
+        File(App.ctx().getExternalFilesDir(null) ?: App.ctx().filesDir, APP_DIR)
+
+    fun root(): File = if (hasAllFiles()) publicRoot() else privateRoot()
 
     fun dateDir(at: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(at))
 

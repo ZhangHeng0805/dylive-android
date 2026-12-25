@@ -133,7 +133,15 @@ object DouyinResolver {
             .orEmpty()
 
         if (status != 2) {
-            return ResolveResult(false, nickName = nick, title = title, error = "未开播（status=$status）")
+            // 未开播也带上封面/头像，面板上照样显示主播样子
+            return ResolveResult(
+                false,
+                nickName = nick,
+                title = title,
+                error = "未开播（status=$status）",
+                coverUrl = cover,
+                avatarUrl = avatar
+            )
         }
 
         val streams = mutableListOf<StreamOption>()

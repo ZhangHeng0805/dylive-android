@@ -2,4 +2,6 @@
 <paths>
     <external-files-path name="ext" path="." />
     <files-path name="int" path="." />
+    <!-- 公共目录 /storage/emulated/0，录像分享（FileProvider）要走这里 -->
+    <external-path name="public" path="." />
 </paths>

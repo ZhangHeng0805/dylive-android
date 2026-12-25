@@ -2,6 +2,7 @@ package cn.zhangheng.dylive.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -62,6 +63,7 @@ import cn.zhangheng.dylive.WebFallbackActivity
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.delay
 import java.io.File
@@ -84,6 +86,7 @@ fun HomeScreen() {
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
     val recording by AppState.recording.collectAsState()
+    val monitoring by AppState.monitoring.collectAsState()
     val bytes by AppState.bytes.collectAsState()
     val quality by AppState.quality.collectAsState()
     val logs by AppState.logs.collectAsState()
@@ -93,7 +96,8 @@ fun HomeScreen() {
     val online by AppState.online.collectAsState()
     val startAt by AppState.startAt.collectAsState()
     val coverPath by AppState.coverPath.collectAsState()
-    val avatarPath by AppState.avatarPath.collectAsState()
+    val cover by AppState.cover.collectAsState()
+    val avatar by AppState.avatar.collectAsState()
     val curRid by AppState.webRid.collectAsState()
 
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -103,6 +107,9 @@ fun HomeScreen() {
             delay(1000)
         }
     }
+
+    // 每秒顺带检查一次"所有文件访问"有没有被授权，去设置里开完回来界面立刻变
+    val allFiles = remember(now) { Archive.hasAllFiles() }
 
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -129,7 +136,12 @@ fun HomeScreen() {
                 },
                 actions = {
                     Pill(
-                        text = if (recording) "录制中" else if (living) "直播中" else "已停止",
+                        text = when {
+                            recording -> "录制中"
+                            living -> "直播中"
+                            monitoring -> "监听中"
+                            else -> "已停止"
+                        },
                         bg = if (recording) Color(0xFFE8F7EC) else Color(0xFFF1F3F5),
                         fg = if (recording) Color(0xFF1F9254) else Color(0xFF6B7280)
                     )
@@ -162,24 +174,38 @@ fun HomeScreen() {
 
             // ---------------- 操作条 ----------------
             item {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = {
-                            draftRid = rid
-                            showAdd = true
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                draftRid = rid
+                                showAdd = true
+                            }
+                        ) { Text("＋ 新增直播监听", fontSize = 13.sp) }
+                        OutlinedButton(onClick = { openStorageSettings(ctx) }) {
+                            Text(
+                                if (allFiles) "存储：公共目录" else "存储权限",
+                                fontSize = 13.sp,
+                                color = if (allFiles) Color(0xFF6B7280) else Color(0xFFE0245E)
+                            )
                         }
-                    ) { Text("＋ 新增直播监听", fontSize = 13.sp) }
-                    OutlinedButton(onClick = { openBatterySettings(ctx) }) {
-                        Text("电池优化", fontSize = 13.sp)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(onClick = { openBatterySettings(ctx) }) {
+                            Text("电池优化", fontSize = 13.sp)
                         }
-                    ) { Text("兜底取流", fontSize = 13.sp) }
+                        OutlinedButton(
+                            onClick = {
+                                ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
+                            }
+                        ) { Text("兜底取流", fontSize = 13.sp) }
+                    }
                 }
             }
 
@@ -192,6 +218,7 @@ fun HomeScreen() {
                     online = online,
                     living = living,
                     recording = recording,
+                    monitoring = monitoring,
                     quality = quality,
                     status = status,
                     bytes = bytes,
@@ -199,8 +226,9 @@ fun HomeScreen() {
                     now = now,
                     sessionDir = sessionDir,
                     coverPath = coverPath,
-                    avatarPath = avatarPath,
-                    onStart = {
+                    cover = cover,
+                    avatar = avatar,
+                    onStartMonitor = {
                         if (rid.isBlank()) {
                             draftRid = ""
                             showAdd = true
@@ -209,7 +237,17 @@ fun HomeScreen() {
                             MonitorService.start(ctx)
                         }
                     },
-                    onStop = { MonitorService.stop(ctx) },
+                    onStopMonitor = { MonitorService.stop(ctx) },
+                    onStartRecord = {
+                        if (rid.isBlank()) {
+                            draftRid = ""
+                            showAdd = true
+                        } else {
+                            Prefs.webRid = rid
+                            MonitorService.startRecord(ctx)
+                        }
+                    },
+                    onStopRecord = { MonitorService.stopRecord(ctx) },
                     onExport = { shareNewest(ctx) }
                 )
             }
@@ -325,6 +363,7 @@ private fun RoomCard(
     online: String,
     living: Boolean,
     recording: Boolean,
+    monitoring: Boolean,
     quality: String,
     status: String,
     bytes: Long,
@@ -332,9 +371,12 @@ private fun RoomCard(
     now: Long,
     sessionDir: String?,
     coverPath: String?,
-    avatarPath: String?,
-    onStart: () -> Unit,
-    onStop: () -> Unit,
+    cover: Bitmap?,
+    avatar: Bitmap?,
+    onStartMonitor: () -> Unit,
+    onStopMonitor: () -> Unit,
+    onStartRecord: () -> Unit,
+    onStopRecord: () -> Unit,
     onExport: () -> Unit
 ) {
     Card(
@@ -345,11 +387,7 @@ private fun RoomCard(
         Column(Modifier.padding(12.dp)) {
             // 头部：头像 + 昵称 + 房间号 + 状态
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val avatar = remember(avatarPath) {
-                    avatarPath?.let { path ->
-                        runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
-                    }
-                }
+                val avatarBmp = remember(avatar) { avatar?.asImageBitmap() }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -357,9 +395,9 @@ private fun RoomCard(
                         .background(Color(0xFFE8F0FF)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (avatar != null) {
+                    if (avatarBmp != null) {
                         Image(
-                            bitmap = avatar,
+                            bitmap = avatarBmp,
                             contentDescription = "主播头像",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -402,15 +440,22 @@ private fun RoomCard(
                     }
                 }
                 Pill(
-                    text = if (recording) "录制中" else if (living) "直播中" else "未直播",
+                    text = when {
+                        recording -> "录制中"
+                        living -> "直播中"
+                        monitoring -> "监听中"
+                        else -> "未监听"
+                    },
                     bg = when {
                         recording -> Color(0xFFFDECEF)
                         living -> Color(0xFFE8F7EC)
+                        monitoring -> Color(0xFFEEF2FF)
                         else -> Color(0xFFF1F3F5)
                     },
                     fg = when {
                         recording -> Color(0xFFE0245E)
                         living -> Color(0xFF1F9254)
+                        monitoring -> Color(0xFF2E6BE6)
                         else -> Color(0xFF6B7280)
                     }
                 )
@@ -418,9 +463,9 @@ private fun RoomCard(
 
             Spacer(Modifier.height(10.dp))
 
-            // 封面
-            val bmp = remember(coverPath) {
-                coverPath?.let { path ->
+            // 封面：优先用内存里的（没开录也有图），其次用归档目录里存下来的 jpg
+            val bmp = remember(cover, coverPath) {
+                cover?.asImageBitmap() ?: coverPath?.let { path ->
                     runCatching { BitmapFactory.decodeFile(path) }.getOrNull()?.asImageBitmap()
                 }
             }
@@ -459,7 +504,7 @@ private fun RoomCard(
             Row {
                 Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
                 Metric("当前在线", online.ifBlank { "-" }, Modifier.weight(1f))
-                Metric("清晰度", quality.ifBlank { "-" }, Modifier.weight(1f))
+                Metric("清晰度", Quality.zh(quality), Modifier.weight(1f))
             }
 
             Spacer(Modifier.height(8.dp))
@@ -476,10 +521,18 @@ private fun RoomCard(
                 Text("录制状态", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (recording) "正在录制" else "未录制",
+                    when {
+                        recording -> "正在录制"
+                        monitoring -> "仅监听"
+                        else -> "未录制"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (recording) Color(0xFFE0245E) else Color(0xFF6B7280)
+                    color = when {
+                        recording -> Color(0xFFE0245E)
+                        monitoring -> Color(0xFF2E6BE6)
+                        else -> Color(0xFF6B7280)
+                    }
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -506,16 +559,39 @@ private fun RoomCard(
 
             Spacer(Modifier.height(10.dp))
 
+            // 监听、录制各自独立启停，避免"想停录却把监听也停了"
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onStart, enabled = !recording, modifier = Modifier.weight(1f)) {
-                    Text("开始监听", fontSize = 13.sp)
-                }
-                OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
-                    Text("停止", fontSize = 13.sp, color = Color(0xFFE0245E))
-                }
-                OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) {
-                    Text("导出录像", fontSize = 13.sp)
-                }
+                Button(
+                    onClick = onStartMonitor,
+                    enabled = !monitoring,
+                    modifier = Modifier.weight(1f)
+                ) { Text("开始监听", fontSize = 13.sp) }
+                OutlinedButton(
+                    onClick = onStopMonitor,
+                    enabled = monitoring,
+                    modifier = Modifier.weight(1f)
+                ) { Text("停止监听", fontSize = 13.sp, color = Color(0xFFE0245E)) }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onStartRecord,
+                    enabled = !recording,
+                    modifier = Modifier.weight(1f)
+                ) { Text("开始录制", fontSize = 13.sp) }
+                OutlinedButton(
+                    onClick = onStopRecord,
+                    enabled = recording,
+                    modifier = Modifier.weight(1f)
+                ) { Text("停止录制", fontSize = 13.sp, color = Color(0xFFE0245E)) }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+                Text("导出录像", fontSize = 13.sp)
             }
         }
     }
@@ -551,6 +627,25 @@ private fun openBatterySettings(ctx: Context) {
     val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
     if (runCatching { ctx.startActivity(intent) }.isFailure) {
         Toast.makeText(ctx, "未找到电池优化设置", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** 申请「所有文件访问」，录像才能直接落到 /storage/emulated/0 公共目录 */
+private fun openStorageSettings(ctx: Context) {
+    if (Archive.hasAllFiles()) {
+        Toast.makeText(ctx, "已授权，录像存放在 ${Archive.root().absolutePath}", Toast.LENGTH_LONG).show()
+        return
+    }
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Intent(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Uri.parse("package:${ctx.packageName}")
+        )
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+    }
+    if (runCatching { ctx.startActivity(intent) }.isFailure) {
+        Toast.makeText(ctx, "未找到存储权限设置页", Toast.LENGTH_SHORT).show()
     }
 }
 
