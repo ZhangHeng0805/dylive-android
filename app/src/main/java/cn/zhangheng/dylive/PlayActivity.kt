@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -79,14 +81,19 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import cn.zhangheng.dylive.core.AppState
+import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.resolve.DouyinResolver
 import cn.zhangheng.dylive.resolve.StreamOption
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * 纯享播放（对齐 PC 端房卡里的「纯享播放」）：
@@ -244,6 +251,56 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             streams = r.streams.filter { !it.isHls }.ifEmpty { r.streams }
             val target = streams.firstOrNull { it.quality.equals(prefer, true) } ?: streams.first()
             play(target)
+        }
+    }
+
+    /**
+     * 截取当前画面一帧存成 jpg，落在和录像同一个归档目录里：
+     * <root>/抖音/<主播名>[<房间号>]/<yyyy-MM-dd>/【主播名】抖音直播截帧yyyy-MM-dd HH-mm-ss.jpg
+     * TextureView.bitmap 拿的是解码后的原始画面（不含旋转/铺满这些显示变换），所以截出来就是原比例。
+     */
+    fun captureFrame() {
+        val tv = texture
+        if (tv == null || !tv.isAvailable || tv.width <= 0 || tv.height <= 0) {
+            Toast.makeText(ctx, "画面还没出来，稍等一下再截", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 固定按流的原始分辨率出图（如标清 960×720、蓝光 1920×1440），
+        // 这样截图尺寸不随「旋转/铺满/屏幕宽高」变化，和顶部规格行对得上
+        val outW = if (videoW > 0) videoW else tv.width
+        val outH = if (videoH > 0) videoH else tv.height
+        val bmp = try {
+            tv.getBitmap(outW, outH)
+        } catch (e: Exception) {
+            null
+        }
+        if (bmp == null) {
+            Toast.makeText(ctx, "截帧失败：取不到画面", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val at = System.currentTimeMillis()
+        val nickName = AppState.nickName.value
+        scope.launch(Dispatchers.IO) {
+            val dir = Archive.sessionDir(nickName, rid, at)
+            val name = "【${Archive.sanitize(nickName.ifBlank { "未知主播" }, 40)}】" +
+                    "抖音直播截帧${Archive.fileTime(at)}.jpg"
+            val file = File(dir, name)
+            val ok = try {
+                dir.mkdirs()
+                FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                true
+            } catch (e: Exception) {
+                false
+            }
+            bmp.recycle()
+            withContext(Dispatchers.Main) {
+                if (ok) {
+                    Toast.makeText(ctx, "已保存：$name", Toast.LENGTH_LONG).show()
+                    AppState.log("截帧：$name（${dir.absolutePath}）")
+                } else {
+                    Toast.makeText(ctx, "截帧保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -644,6 +701,9 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                             Spacer(Modifier.weight(1f))
                         }
                         Spacer(Modifier.width(8.dp))
+                        // 截帧：把当前画面存成 jpg，落在录像同一个日期目录里
+                        ControlButton("截帧") { captureFrame() }
+                        Spacer(Modifier.width(6.dp))
                         ControlButton(if (fillMode) "铺满" else "适应") {
                             fillMode = !fillMode
                         }
