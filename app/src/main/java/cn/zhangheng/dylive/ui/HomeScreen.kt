@@ -86,6 +86,7 @@ fun HomeScreen() {
     val living by AppState.living.collectAsState()
     val recording by AppState.recording.collectAsState()
     val recordWanted by AppState.recordWanted.collectAsState()
+    val aRouteFailed by AppState.aRouteFailed.collectAsState()
     val monitoring by AppState.monitoring.collectAsState()
     val bytes by AppState.bytes.collectAsState()
     val quality by AppState.quality.collectAsState()
@@ -192,19 +193,9 @@ fun HomeScreen() {
                                 color = if (allFiles) Color(0xFF6B7280) else Color(0xFFE0245E)
                             )
                         }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         OutlinedButton(onClick = { openBatterySettings(ctx) }) {
                             Text("电池优化", fontSize = 13.sp)
                         }
-                        OutlinedButton(
-                            onClick = {
-                                ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
-                            }
-                        ) { Text("兜底取流", fontSize = 13.sp) }
                     }
                 }
             }
@@ -250,6 +241,10 @@ fun HomeScreen() {
                     },
                     onOpenDir = {
                         ctx.startActivity(Intent(ctx, ArchiveActivity::class.java))
+                    },
+                    aRouteFailed = aRouteFailed,
+                    onFallback = {
+                        ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
                     }
                 )
             }
@@ -379,7 +374,9 @@ private fun RoomCard(
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
-    onOpenDir: () -> Unit
+    onOpenDir: () -> Unit,
+    aRouteFailed: Boolean,
+    onFallback: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -590,6 +587,18 @@ private fun RoomCard(
             }
 
             Spacer(Modifier.height(8.dp))
+
+            // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口
+            if (aRouteFailed) {
+                OutlinedButton(onClick = onFallback, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "兜底取流（A 路取不到地址，手动抓一次）",
+                        fontSize = 12.sp,
+                        color = Color(0xFFB45309)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
 
             OutlinedButton(onClick = onOpenDir, modifier = Modifier.fillMaxWidth()) {
                 Text("打开录像目录", fontSize = 13.sp)

@@ -23,6 +23,9 @@ object AppState {
 
     /** 用户是否点了「开始录制」（可能还在等开播），和 recording（真的在写文件）区分 */
     val recordWanted = MutableStateFlow(false)
+
+    /** A 路（纯 HTTP 接口）取流失败：网络/风控/在播但没拿到地址。界面只在这种情况下露出「兜底取流」 */
+    val aRouteFailed = MutableStateFlow(false)
     val logs = MutableStateFlow<List<String>>(emptyList())
 
     /** 本场录像目录（【星曦向荣】直播监听工具/抖音/主播[房间号]/日期） */
@@ -63,12 +66,10 @@ object AppState {
         logs.value = (logs.value + line).takeLast(300)
     }
 
-    /** 兜底页捕获到 flv 地址后放到这里，Service 下一轮优先使用。 */
+    /** 兜底页捕获到 flv 地址后放到这里，Service 下一轮优先使用。后抓到的覆盖前面的（用户换清晰度） */
     fun captureStreamUrl(u: String) {
-        if (manualUrl.get() == null) {
-            manualUrl.set(u)
-            log("兜底页捕获流地址：${u.take(90)}…")
-        }
+        val old = manualUrl.getAndSet(u)
+        if (old != u) log("兜底页捕获流地址：${u.take(90)}…")
     }
 
     fun peekStreamUrl(): String? = manualUrl.get()

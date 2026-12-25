@@ -297,6 +297,7 @@ class MonitorService : Service() {
             val manual = AppState.takeStreamUrl()
             if (manual != null && recordWanted) {
                 AppState.log("使用兜底地址开录")
+                AppState.aRouteFailed.value = false
                 recordSession(webRid, null, manual)
                 AppState.living.value = false
                 AppState.quality.value = "-"
@@ -307,6 +308,7 @@ class MonitorService : Service() {
             val r = DouyinResolver.resolve(webRid)
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
+                AppState.aRouteFailed.value = false
                 if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
                 if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
                 // 未录制时也要把主播信息刷上来，界面才和 PC 面板一样有内容
@@ -340,6 +342,8 @@ class MonitorService : Service() {
                 liveLogged = false
                 AppState.living.value = false
                 AppState.status.value = "等待开播"
+                // retryable = 网络/风控/在播但没拿到地址，属于 A 路失败，界面才给「兜底取流」
+                AppState.aRouteFailed.value = r.retryable
                 val why = r.error ?: "未知原因"
                 if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
                 if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
@@ -353,14 +357,16 @@ class MonitorService : Service() {
             }
         }
         AppState.monitoring.value = false
+        AppState.aRouteFailed.value = false
     }
 
     // ---------------------------------------------------------------- 录制
 
     private suspend fun recordSession(webRid: String, first: ResolveResult?, manualUrl: String?) {
         val openedAt = System.currentTimeMillis()
-        val nick = first?.nickName.orEmpty()
-        val title = first?.title.orEmpty()
+        // 兜底开录时拿不到接口里的主播信息，退回界面已经识别到的昵称/标题，别归档成「未知主播」
+        val nick = first?.nickName.orEmpty().ifBlank { AppState.nickName.value }
+        val title = first?.title.orEmpty().ifBlank { AppState.title.value }
         val dir = Archive.sessionDir(nick, webRid, openedAt)
         dir.mkdirs()
         val base = Archive.baseName(nick, title, openedAt)
@@ -436,6 +442,7 @@ class MonitorService : Service() {
             val retryManual = AppState.takeStreamUrl()
             if (retryManual != null) {
                 current = StreamOption("manual", retryManual, false)
+                AppState.aRouteFailed.value = false
                 delay(waitMs)
                 continue
             }
@@ -446,10 +453,13 @@ class MonitorService : Service() {
             if (r.living && r.streams.isNotEmpty()) {
                 current = r.streams.first()
                 AppState.quality.value = Quality.zh(current.quality)
+                AppState.aRouteFailed.value = false
             } else if (r.retryable) {
                 // 网络/接口抖动不等于下播，保留旧地址继续按退避重连
+                AppState.aRouteFailed.value = true
                 AppState.log("取地址失败（$fails/$MAX_RETRY）：${r.error}")
             } else {
+                AppState.aRouteFailed.value = false
                 AppState.log("已下播，结束本场（${r.error ?: "未开播"}）")
                 break
             }
