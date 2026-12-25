@@ -102,6 +102,11 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var statOn by remember { mutableStateOf(Prefs.statEnabled) }
     var statBase by remember { mutableStateOf(UsageReporter.base()) }
     var statLast by remember { mutableStateOf(Prefs.statLastResult) }
+    // 这一组默认藏起来，像开发者选项一样连点 5 次版本号才显示（显示过就一直留着）
+    var statShown by remember { mutableStateOf(Prefs.statUiVisible) }
+    var verTaps by remember { mutableIntStateOf(0) }
+    var verTapAt by remember { mutableStateOf(0L) }
+    var statTip by remember { mutableStateOf<String?>(null) }
     // 手填接口地址的弹窗（CDN 全断或隧道刚换域名时的兜底）
     var baseEdit by remember { mutableStateOf(false) }
     // 上报跑在后台线程，回调统一丢回主线程再改 Compose 状态
@@ -349,44 +354,46 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
-            // ---------------- 使用统计 ----------------
-            item { SectionTitle("使用统计") }
-            item {
-                PanelCard {
-                    Column(Modifier.fillMaxWidth()) {
-                        SwitchRow(
-                            "发送使用统计",
-                            "回传设备型号、系统版本，以及「启动」「开始监听」两条事件（带房间昵称与房间号），不含视频与截图",
-                            statOn
-                        ) {
-                            statOn = it
-                            Prefs.statEnabled = it
-                        }
-                        RowDivider()
-                        InfoRow(
-                            "上报接口",
-                            (if (Prefs.statManual.isNotBlank()) "手动 · " else "自动 · ") +
-                                statBase.ifBlank { "未获取，点这里填" },
-                            null
-                        ) { baseEdit = true }
-                        RowDivider()
-                        InfoRow("上次上报", statLast.ifBlank { "还没有记录，点一下试发" }, null, Panel.Primary) {
-                            UsageReporter.test { msg ->
-                                ui.post {
-                                    statLast = Prefs.statLastResult
-                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            // ---------------- 使用统计（默认隐藏，连点 5 次版本号才显示） ----------------
+            if (statShown) {
+                item { SectionTitle("使用统计") }
+                item {
+                    PanelCard {
+                        Column(Modifier.fillMaxWidth()) {
+                            SwitchRow(
+                                "发送使用统计",
+                                "回传设备型号、系统版本，以及「启动」「开始监听」两条事件（带房间昵称与房间号），不含视频与截图",
+                                statOn
+                            ) {
+                                statOn = it
+                                Prefs.statEnabled = it
+                            }
+                            RowDivider()
+                            InfoRow(
+                                "上报接口",
+                                (if (Prefs.statManual.isNotBlank()) "手动 · " else "自动 · ") +
+                                    statBase.ifBlank { "未获取，点这里填" },
+                                null
+                            ) { baseEdit = true }
+                            RowDivider()
+                            InfoRow("上次上报", statLast.ifBlank { "还没有记录，点一下试发" }, null, Panel.Primary) {
+                                UsageReporter.test { msg ->
+                                    ui.post {
+                                        statLast = Prefs.statLastResult
+                                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
+                            RowDivider()
+                            Text(
+                                "走 PC 端同一条埋点接口（POST /client-info）：地址从 GitHub Pages 上的 config.json 读，" +
+                                    "PC 端换了隧道域名 App 会自动跟上；PC 端没开机时事件先存在本机，下次连着网再补发，" +
+                                    "最多留 30 条。关掉开关后整条链路都不再发请求。",
+                                fontSize = 9.sp,
+                                color = Panel.Muted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
                         }
-                        RowDivider()
-                        Text(
-                            "走 PC 端同一条埋点接口（POST /client-info）：地址从 GitHub Pages 上的 config.json 读，" +
-                                "PC 端换了隧道域名 App 会自动跟上；PC 端没开机时事件先存在本机，下次连着网再补发，" +
-                                "最多留 30 条。关掉开关后整条链路都不再发请求。",
-                            fontSize = 9.sp,
-                            color = Panel.Muted,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
                     }
                 }
             }
@@ -398,7 +405,27 @@ private fun SettingsScreen(onExit: () -> Unit) {
                     Column(Modifier.fillMaxWidth()) {
                         InfoRow("应用", "星曦向荣直播监听（安卓版）", null) { }
                         RowDivider()
-                        InfoRow("版本", versionName(ctx), null) { }
+                        // 连点 5 次版本号才露出「使用统计」那组设置，平时不打扰普通用户
+                        InfoRow("版本", versionName(ctx), null) {
+                            val now = System.currentTimeMillis()
+                            verTaps = if (now - verTapAt in 1..1500) verTaps + 1 else 1
+                            verTapAt = now
+                            when {
+                                verTaps >= 5 -> {
+                                    verTaps = 0
+                                    if (statShown) {
+                                        statTip = "使用统计设置已经显示了，就在「关于」上方。"
+                                    } else {
+                                        statShown = true
+                                        Prefs.statUiVisible = true
+                                        statTip = "已显示使用统计设置，往后滑到「关于」上方就能看到。"
+                                    }
+                                }
+                                verTaps >= 3 -> Toast.makeText(
+                                    ctx, "再点 ${5 - verTaps} 次显示使用统计设置", Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                         RowDivider()
                         InfoRow("作者邮箱", "星曦向荣 zhangheng_0805@163.com", null, Panel.Primary) {
                             mailTo(ctx, "zhangheng_0805@163.com")
@@ -468,6 +495,18 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                     }
                 }
+            }
+        )
+    }
+
+    // 连点版本号后的提示：用弹窗说清楚，别让人以为点错了
+    statTip?.let { tip ->
+        AlertDialog(
+            onDismissRequest = { statTip = null },
+            title = { Text("使用统计设置", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+            text = { Text(tip, fontSize = 12.sp, color = Panel.Text) },
+            confirmButton = {
+                TextButton(onClick = { statTip = null }) { Text("知道了") }
             }
         )
     }

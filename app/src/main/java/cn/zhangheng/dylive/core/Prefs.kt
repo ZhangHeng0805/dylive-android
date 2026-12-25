@@ -165,6 +165,11 @@ object Prefs {
         get() = sp.getBoolean("stat_enabled", true)
         set(v) = sp.edit().putBoolean("stat_enabled", v).apply()
 
+    /** 设置页要不要显示「使用统计」分组：默认隐藏，连点 5 次版本号后才露出来 */
+    var statUiVisible: Boolean
+        get() = sp.getBoolean("stat_ui", false)
+        set(v) = sp.edit().putBoolean("stat_ui", v).apply()
+
     /** 匿名安装 ID：10 位数字，和 PC 端网页埋点的 cid 同形，首次生成后一直复用 */
     var statId: String
         get() = sp.getString("stat_id", "") ?: ""
