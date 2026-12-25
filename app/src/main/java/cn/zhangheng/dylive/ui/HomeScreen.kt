@@ -374,11 +374,41 @@ fun HomeScreen() {
     }
 
     if (showAdd) {
+        // 本版只监听一个直播间：已有房间时「新增」其实是替换，必须在对话框里讲清楚
+        val hasRoom = Prefs.webRid.isNotBlank() || rid.isNotBlank()
+        val curLabel = nick.ifBlank { Prefs.webRid }.ifBlank { rid }.ifBlank { "当前直播间" }
+        val warnText = when {
+            !hasRoom -> ""
+            recording -> "正在录制「$curLabel」。本版一次只监听一个直播间，替换会先停止当前录制，再切到新直播间。"
+            monitoring -> "正在监听「$curLabel」。本版一次只监听一个直播间，替换后当前场次信息会清空，不会同时监听两个。"
+            else -> "已有直播间「$curLabel」。本版一次只监听一个直播间，替换后不会同时保留两个。"
+        }
+        val confirmText = when {
+            !hasRoom -> "开始监听"
+            recording -> "停止录制并切换"
+            else -> "替换并开始监听"
+        }
         AlertDialog(
             onDismissRequest = { if (!parsing) showAdd = false },
             title = { Text("新增直播监听") },
             text = {
                 Column {
+                    if (warnText.isNotBlank()) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (recording) Panel.SoftWarn else Panel.SoftPrimary)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                warnText,
+                                fontSize = 10.sp,
+                                color = if (recording) Panel.Warn else Panel.Primary
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Text(
                         "填直播间号，或者直接粘贴直播间链接、v.douyin.com 分享短链、App 分享口令（一整段带链接的文字），会自动认出房间号。",
                         fontSize = 12.sp,
@@ -424,19 +454,27 @@ fun HomeScreen() {
 
                                 is RoomInput.Result.Ok -> {
                                     val id = r.rid
+                                    val prev = Prefs.webRid
                                     rid = id
                                     Prefs.webRid = id
                                     draftInput = ""
                                     parseError = ""
                                     showAdd = false
-                                    AppState.log("新增监听：$id")
+                                    when {
+                                        prev.isBlank() -> AppState.log("新增监听：$id")
+                                        prev == id -> AppState.log("监听直播间未变：$id")
+                                        else -> AppState.log("切换直播间：$curLabel → $id")
+                                    }
+                                    if (prev == id && prev.isNotBlank()) {
+                                        Toast.makeText(ctx, "已经是这个直播间，已重新开始监听", Toast.LENGTH_SHORT).show()
+                                    }
                                     MonitorService.start(ctx)
                                 }
                             }
                         }
                     },
                     enabled = draftInput.isNotBlank() && !parsing
-                ) { Text(if (parsing) "解析中…" else "开始监听") }
+                ) { Text(if (parsing) "解析中…" else confirmText) }
             },
             dismissButton = {
                 TextButton(onClick = { if (!parsing) showAdd = false }) { Text("取消") }
