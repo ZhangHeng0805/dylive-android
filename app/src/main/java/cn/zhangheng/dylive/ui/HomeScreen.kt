@@ -567,6 +567,7 @@ private fun RoomCard(
             Spacer(Modifier.height(10.dp))
 
             // 监听、录制各自一个键：没开就是"开始…"，开着就是"停止…"，互斥不会点错
+            // 录制键只在直播真的开起来后才出现（或正在录、待录时保留，方便随时停）
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (monitoring) {
                     OutlinedButton(onClick = onStopMonitor, modifier = Modifier.weight(1f)) {
@@ -581,7 +582,7 @@ private fun RoomCard(
                     OutlinedButton(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
                         Text("停止录制", fontSize = 13.sp, color = Color(0xFFE0245E))
                     }
-                } else {
+                } else if (living) {
                     Button(onClick = onToggleRecord, modifier = Modifier.weight(1f)) {
                         Text("开始录制", fontSize = 13.sp)
                     }
