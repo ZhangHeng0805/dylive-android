@@ -55,7 +55,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -73,12 +75,17 @@ import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.RoomInput
 import cn.zhangheng.dylive.core.RoomLauncher
+import cn.zhangheng.dylive.core.RoomProbe
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.service.MonitorService
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * 首页与 PC 端「直播监听面板」保持同一套视觉：
@@ -126,6 +133,9 @@ fun HomeScreen() {
     val pollSec by AppState.pollSec.collectAsState()
     // 最近监听记录走 AppState，服务补到昵称、清空记录都能实时反映到对话框
     val recents by AppState.recents.collectAsState()
+    // 卡片上的「更新于」+ 手动刷新按钮
+    val lastRefreshAt by AppState.lastRefreshAt.collectAsState()
+    var refreshing by remember { mutableStateOf(false) }
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
@@ -298,6 +308,34 @@ fun HomeScreen() {
                     aRouteFailed = aRouteFailed,
                     onFallback = {
                         ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
+                    },
+                    lastRefreshAt = lastRefreshAt,
+                    refreshing = refreshing,
+                    onRefresh = refresh@{
+                        if (refreshing) return@refresh
+                        val target = curRid.ifBlank { rid }
+                        if (target.isBlank()) {
+                            draftInput = ""
+                            parseError = ""
+                            showAdd = true
+                            return@refresh
+                        }
+                        refreshing = true
+                        scope.launch {
+                            if (monitoring) {
+                                // 监听中：让服务跳过本轮等待，立刻重跑（和 PC 端「刷新该房间」一个意思）
+                                val before = AppState.lastRefreshAt.value
+                                AppState.requestRefresh()
+                                withTimeoutOrNull(8_000L) {
+                                    AppState.lastRefreshAt.first { it > before }
+                                }
+                            } else {
+                                // 没开监听：只拉一次昵称/头像/封面，不动「是否在播」这类本场状态
+                                val ok = RoomProbe.once(target)
+                                if (!ok) Toast.makeText(ctx, "刷新失败，检查网络后重试", Toast.LENGTH_SHORT).show()
+                            }
+                            refreshing = false
+                        }
                     }
                 )
             }
@@ -612,6 +650,15 @@ fun HomeScreen() {
     }
 }
 
+/** 卡片上「更新于」用的时间：当天只给时分秒，跨天补日期（PC 端是全量日期，手机 chip 放不下） */
+private fun refreshTimeText(ts: Long): String {
+    if (ts <= 0L) return "—"
+    val day = SimpleDateFormat("yyyyMMdd", Locale.CHINA)
+    val sameDay = day.format(Date(ts)) == day.format(Date())
+    val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm:ss"
+    return SimpleDateFormat(pattern, Locale.CHINA).format(Date(ts))
+}
+
 /** 页头：PC 左侧紫色渐变图标 + 「直播监听面板」+ 副标题，右侧状态胶囊 + 设置入口 */
 @Composable
 private fun PanelHeader(
@@ -742,7 +789,10 @@ private fun RoomCard(
     onEnterRoom: () -> Unit,
     onPurePlay: () -> Unit,
     aRouteFailed: Boolean,
-    onFallback: () -> Unit
+    onFallback: () -> Unit,
+    lastRefreshAt: Long,
+    refreshing: Boolean,
+    onRefresh: () -> Unit
 ) {
     // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
     val qText = if (quality.isBlank() || quality.trim() == "-") "—" else Quality.zh(quality)
@@ -772,11 +822,14 @@ private fun RoomCard(
                         }
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
+                // 头像跟昵称顶对齐；状态胶囊和刷新按钮保持在右侧垂直居中，和 PC 卡片头一致
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val avatarBmp = remember(avatar) { avatar?.asImageBitmap() }
                 Box(
                     modifier = Modifier
+                        .align(Alignment.Top)
+                        .padding(top = 1.dp)
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(if (living) Color(0xFFE3F5E8) else Panel.SoftGray),
@@ -820,22 +873,46 @@ private fun RoomCard(
                             color = Panel.Muted,
                             maxLines = 1
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "刷新 ${pollSec}s",
-                            fontSize = 9.sp,
-                            color = Panel.Muted,
-                            maxLines = 1
-                        )
                     }
+                    Spacer(Modifier.height(3.dp))
+                    // 与 PC 端卡片头一致：一行放「更新于 时间 · 频率 60s」
+                    Text(
+                        "更新于 ${refreshTimeText(lastRefreshAt)} · 频率 ${pollSec}s",
+                        fontSize = 9.sp,
+                        color = Panel.Muted,
+                        maxLines = 1
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
-                when {
-                    recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
-                    recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
-                    living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
-                    monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
-                    else -> Tag("● 未监听", Panel.Muted, Panel.SoftGray, 9)
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when {
+                        recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
+                        recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
+                        living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
+                        monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
+                        else -> Tag("● 未监听", Panel.Muted, Panel.SoftGray, 9)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    // 手动刷新：和 PC 端 badge 里那个小刷新按钮一个位置、一个手感
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (refreshing) Panel.SoftGray else Color.White)
+                            .border(1.dp, Panel.Line, RoundedCornerShape(7.dp))
+                            .clickable(enabled = !refreshing, onClick = onRefresh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "↻",
+                            fontSize = 14.sp,
+                            color = if (refreshing) Panel.Muted else Panel.Sub,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
 

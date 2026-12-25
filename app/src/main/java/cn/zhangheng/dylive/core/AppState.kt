@@ -69,6 +69,16 @@ object AppState {
     /** 当前监听的房间号 */
     val webRid = MutableStateFlow("")
 
+    /** 最近一次探测到房间数据的时间，卡片上显示「更新于 20:31:02」；0 = 本轮还没刷过 */
+    val lastRefreshAt = MutableStateFlow(0L)
+
+    /** 手动刷新计数：卡片上的刷新按钮 +1，正在等待的轮询立刻重跑一轮 */
+    val refreshEpoch = java.util.concurrent.atomic.AtomicLong(0)
+
+    fun requestRefresh() {
+        refreshEpoch.incrementAndGet()
+    }
+
     /**
      * 最近监听记录（对话框里点一条切台）。
      * 写盘统一走 Prefs.pushRecent / clearRecent，写完调 [syncRecents] 回写这里，

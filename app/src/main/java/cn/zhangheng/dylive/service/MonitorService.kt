@@ -68,6 +68,7 @@ class MonitorService : Service() {
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
         private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
         private const val ACTION_STOP_RECORD = "cn.zhangheng.dylive.action.STOP_RECORD"
+        private const val ACTION_REFRESH = "cn.zhangheng.dylive.action.REFRESH"
 
         private const val MAX_RETRY = 10
         private const val BUF_SIZE = 256 * 1024
@@ -94,6 +95,15 @@ class MonitorService : Service() {
         fun stopRecord(ctx: Context) {
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_STOP_RECORD)
             quietly { ctx.startService(intent) }
+        }
+
+        /**
+         * 手动刷新一次房间信息（卡片状态胶囊上的刷新按钮，和 PC 端同一个动作）：
+         * 把主循环正在进行的那段等待叫停，立刻探测一轮，不用等满刷新间隔。
+         */
+        fun refresh(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_REFRESH)
+            ContextCompat.startForegroundService(ctx, intent)
         }
     }
 
@@ -218,12 +228,17 @@ class MonitorService : Service() {
         val deadline = System.currentTimeMillis() + ms
         val markNet = netEpoch.get()
         val markWake = wakeEpoch.get()
+        val markRefresh = AppState.refreshEpoch.get()
         while (running) {
             val left = deadline - System.currentTimeMillis()
             if (left <= 0) return
             delay(minOf(left, 1_000L))
             if (wakeEpoch.get() != markWake) {
                 AppState.log("收到即时指令，立即重试")
+                return
+            }
+            if (AppState.refreshEpoch.get() != markRefresh) {
+                AppState.log("手动刷新：跳过等待，立即重跑一轮")
                 return
             }
             if (netEpoch.get() != markNet) {
@@ -258,6 +273,15 @@ class MonitorService : Service() {
                 return START_STICKY
             }
             ACTION_START_RECORD -> setRecordWanted(true)
+            ACTION_REFRESH -> {
+                // 卡片上的刷新按钮：叫停主循环的等待，马上重探一轮（服务没在跑就往下走正常启动流程）
+                if (running) {
+                    AppState.log("手动刷新：${Prefs.webRid}")
+                    wakeEpoch.incrementAndGet()
+                    updateNotification()
+                    return START_STICKY
+                }
+            }
         }
 
         startForeground(NOTIF_ID, buildNotification("启动中…"))
@@ -362,6 +386,8 @@ class MonitorService : Service() {
             }
 
             val r = DouyinResolver.resolve(rid)
+            // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
+            AppState.lastRefreshAt.value = System.currentTimeMillis()
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
                 AppState.aRouteFailed.value = false
