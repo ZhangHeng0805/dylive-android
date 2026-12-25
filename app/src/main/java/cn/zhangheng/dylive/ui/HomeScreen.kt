@@ -68,6 +68,7 @@ import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.RoomInput
+import cn.zhangheng.dylive.core.RoomLauncher
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.launch
@@ -276,6 +277,9 @@ fun HomeScreen() {
                     },
                     onOpenDir = {
                         ctx.startActivity(Intent(ctx, ArchiveActivity::class.java))
+                    },
+                    onEnterRoom = {
+                        RoomLauncher.openLive(ctx, curRid.ifBlank { rid })
                     },
                     onPurePlay = {
                         ctx.startActivity(PlayActivity.intent(ctx, curRid.ifBlank { rid }))
@@ -698,6 +702,7 @@ private fun RoomCard(
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
     onOpenDir: () -> Unit,
+    onEnterRoom: () -> Unit,
     onPurePlay: () -> Unit,
     aRouteFailed: Boolean,
     onFallback: () -> Unit
@@ -993,11 +998,15 @@ private fun RoomCard(
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         GhostButton("纯享播放", Modifier.weight(1f)) { onPurePlay() }
+                        GhostButton("进入直播间", Modifier.weight(1f), fg = Panel.Primary) { onEnterRoom() }
                         GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
                     }
                 } else {
                     Spacer(Modifier.height(6.dp))
-                    GhostButton("打开录像目录", Modifier.fillMaxWidth()) { onOpenDir() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostButton("进入直播间", Modifier.weight(1f), fg = Panel.Primary) { onEnterRoom() }
+                        GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
+                    }
                 }
 
                 // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口

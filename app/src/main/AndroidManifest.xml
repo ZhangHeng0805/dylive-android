@@ -20,6 +20,16 @@
         android:maxSdkVersion="29" />
 
 
+    <!-- 「进入直播间」要能看见抖音客户端：Android 11+ 不声明 queries 就查不到也唤不起 -->
+    <queries>
+        <package android:name="com.ss.android.ugc.aweme" />
+        <package android:name="com.ss.android.ugc.aweme.lite" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"
