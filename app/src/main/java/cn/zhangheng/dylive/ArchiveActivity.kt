@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,7 +40,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -240,6 +247,7 @@ private fun MiniButton(text: String, onClick: () -> Unit) {
 
 @Composable
 private fun FileRow(f: File, onClick: () -> Unit) {
+    val kind = remember(f.name, f.isDirectory, f.extension) { kindOf(f) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -247,10 +255,7 @@ private fun FileRow(f: File, onClick: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            if (f.isDirectory) "📁" else "🎬",
-            fontSize = 15.sp
-        )
+        FileIcon(kind)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -262,11 +267,98 @@ private fun FileRow(f: File, onClick: () -> Unit) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                if (f.isDirectory) "文件夹"
-                else "${sizeText(f.length())} · ${timeText(f.lastModified())}",
+                if (f.isDirectory) "${kindLabel(kind)} · ${timeText(f.lastModified())}"
+                else "${kindLabel(kind)} · ${sizeText(f.length())} · ${timeText(f.lastModified())}",
                 fontSize = 9.sp,
                 color = Panel.Muted
             )
+        }
+    }
+}
+
+/** 归档目录里会出现的几类东西：目录 / 录像 / 截图 / 日志 / 其它 */
+private enum class FileKind { DIR, VIDEO, IMAGE, LOG, OTHER }
+
+private fun kindOf(f: File): FileKind = when {
+    f.isDirectory -> FileKind.DIR
+    f.extension.equals("mp4", true) || f.extension.equals("flv", true) -> FileKind.VIDEO
+    f.extension.lowercase(Locale.ROOT) in setOf("jpg", "jpeg", "png", "webp") -> FileKind.IMAGE
+    f.extension.lowercase(Locale.ROOT) in setOf("log", "txt") -> FileKind.LOG
+    else -> FileKind.OTHER
+}
+
+private fun kindLabel(k: FileKind): String = when (k) {
+    FileKind.DIR -> "文件夹"
+    FileKind.VIDEO -> "录像"
+    FileKind.IMAGE -> "图片"
+    FileKind.LOG -> "日志"
+    FileKind.OTHER -> "文件"
+}
+
+/**
+ * 类型图标：圆角小方块 + 自绘图形，底色沿用 PC 面板的 soft 色，
+ * 一眼区分 目录（紫夹子）/ 录像（紫播放）/ 截图（绿相框）/ 日志（灰三横线）。
+ */
+@Composable
+private fun FileIcon(kind: FileKind) {
+    val fg = when (kind) {
+        FileKind.DIR, FileKind.VIDEO -> Panel.Primary
+        FileKind.IMAGE -> Panel.Ok
+        else -> Panel.Sub
+    }
+    val bg = when (kind) {
+        FileKind.DIR, FileKind.VIDEO -> Panel.SoftPrimary
+        FileKind.IMAGE -> Panel.SoftOk
+        else -> Panel.SoftGray
+    }
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(15.dp)) {
+            val w = size.width
+            val h = size.height
+            val stroke = w * 0.11f
+            when (kind) {
+                FileKind.DIR -> {
+                    // 后面的标签片 + 前面的夹子主体
+                    drawRoundRect(fg, Offset(0f, h * 0.2f), Size(w * 0.52f, h * 0.24f), CornerRadius(w * 0.08f))
+                    drawRoundRect(fg, Offset(0f, h * 0.34f), Size(w, h * 0.52f), CornerRadius(w * 0.12f))
+                }
+                FileKind.VIDEO -> {
+                    val p = Path().apply {
+                        moveTo(w * 0.33f, h * 0.22f)
+                        lineTo(w * 0.78f, h * 0.5f)
+                        lineTo(w * 0.33f, h * 0.78f)
+                        close()
+                    }
+                    drawPath(p, fg)
+                }
+                FileKind.IMAGE -> {
+                    drawRoundRect(
+                        fg, Offset(stroke / 2, stroke / 2), Size(w - stroke, h - stroke),
+                        CornerRadius(w * 0.16f), style = Stroke(stroke)
+                    )
+                    drawCircle(fg, w * 0.085f, Offset(w * 0.33f, h * 0.33f))
+                    val p = Path().apply {
+                        moveTo(w * 0.14f, h * 0.74f)
+                        lineTo(w * 0.38f, h * 0.48f)
+                        lineTo(w * 0.56f, h * 0.64f)
+                        lineTo(w * 0.7f, h * 0.52f)
+                        lineTo(w * 0.86f, h * 0.74f)
+                    }
+                    drawPath(p, fg, style = Stroke(stroke * 0.85f))
+                }
+                else -> {
+                    // 日志 / 其它：三行文字线，长度不一
+                    listOf(0.3f to 0.86f, 0.5f to 0.86f, 0.7f to 0.58f).forEach { (y, xe) ->
+                        drawLine(fg, Offset(w * 0.14f, h * y), Offset(w * xe, h * y), strokeWidth = stroke)
+                    }
+                }
+            }
         }
     }
 }
