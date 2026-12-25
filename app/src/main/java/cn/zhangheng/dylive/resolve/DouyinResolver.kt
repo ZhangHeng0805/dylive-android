@@ -17,7 +17,9 @@ data class ResolveResult(
     val streams: List<StreamOption> = emptyList(),
     val error: String? = null,
     /** true = 网络/接口类失败，值得退避重试；false = 确定未开播或房间号有误，重试没意义 */
-    val retryable: Boolean = false
+    val retryable: Boolean = false,
+    /** 直播间封面图，PC 端会存成「…封面.jpg」 */
+    val coverUrl: String = ""
 )
 
 /**
@@ -120,6 +122,8 @@ object DouyinResolver {
         val title = room.optString("title", "")
         val nick = room.optJSONObject("owner")?.optString("nickname", "").orEmpty()
         val users = room.optString("user_count_str", "")
+        // 封面：cover.url_list[0]，取不到就空着（不影响录制）
+        val cover = room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty()
 
         if (status != 2) {
             return ResolveResult(false, nickName = nick, title = title, error = "未开播（status=$status）")
@@ -163,7 +167,8 @@ object DouyinResolver {
             nickName = nick,
             title = title,
             userCount = users,
-            streams = sorted
+            streams = sorted,
+            coverUrl = cover
         )
     }
 

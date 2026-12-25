@@ -23,6 +23,8 @@
 | 封片 | 每段录完用系统 `MediaExtractor + MediaMuxer` 转 mp4（不重编码、不引 ffmpeg），成功后删 flv |
 | 保活 | `specialUse` 前台服务 + `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF` + 常驻通知（带停止按钮） |
 | 导出 | 「导出录像」把最新一个文件用系统分享发出去（微信/文件管理器/网盘都行） |
+| 界面 | 对齐 PC 端「直播监听面板」：标题栏 + 三张统计卡（监控/直播中/录制中）+ 操作条 + 房间卡片（头像·抖音标签·房间ID·状态胶囊·封面·标题·开始时间·当前在线·清晰度·录制状态条·保存路径·操作按钮）+ 运行日志 |
+| 归档 | 与 PC 端同名同构：`【星曦向荣】直播监听工具/抖音/主播[房间号]/日期/`，文件名 `【主播】抖音直播录制yyyy-MM-dd HH-mm-ss[标题]`，同目录带 `…监听.log` 与 `…封面.jpg` |
 
 刻意没做：弹幕、在线人数统计、历史报表、Web 控制台、多房间、公网映射、令牌鉴权。
 
@@ -36,7 +38,15 @@
 4. 填直播间号：浏览器打开 `https://live.douyin.com/123456789`，斜杠后面那串纯数字就是。
 5. 点「开始监听」。没开播时会一直显示"等待开播"，开播自动开录。
 
-录像位置：`Android/data/cn.zhangheng.dylive/files/records/<房间号>/<时间戳>/seg_001.mp4`
+录像位置（目录与命名和 PC 端一致，可直接和 PC 录像合并）：
+`Android/data/cn.zhangheng.dylive/files/【星曦向荣】直播监听工具/抖音/<主播名>[<房间号>]/<yyyy-MM-dd>/`
+
+```
+【主播名】抖音直播录制yyyy-MM-dd HH-mm-ss[标题].flv → .mp4
+【主播名】抖音直播录制yyyy-MM-dd HH-mm-ss[标题]-part2.flv → .mp4   （分段）
+yyyy-MM-dd HH-mm-ss监听.log     ← 首行【主播】 - 标题 + 各档流地址，之后带时间戳逐条记
+yyyy-MM-dd HH-mm-ss封面.jpg     ← 开播时自动从接口封面下载
+```
 
 ---
 

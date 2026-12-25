@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import cn.zhangheng.dylive.MainActivity
 import cn.zhangheng.dylive.core.AppState
+import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Http
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.quietly
@@ -36,9 +37,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -88,12 +86,25 @@ class MonitorService : Service() {
     private val netEpoch = AtomicLong(0)
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
+    /** 当前这场录像的 xxx监听.log，格式与 PC 端一致 */
+    @Volatile
+    private var logFile: File? = null
+    private val logLock = Any()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         watchNetwork()
+        AppState.fileSink = ::appendLog
+    }
+
+    private fun appendLog(line: String) {
+        val f = logFile ?: return
+        synchronized(logLock) {
+            quietly { f.appendText("${Archive.logTime()} : $line\n") }
+        }
     }
 
     private fun watchNetwork() {
@@ -175,6 +186,7 @@ class MonitorService : Service() {
             return
         }
         AppState.log("开始监听 $webRid，探测间隔 ${Prefs.pollSec}s")
+        AppState.webRid.value = webRid
 
         var failCount = 0
         while (running) {
@@ -206,6 +218,8 @@ class MonitorService : Service() {
                 AppState.living.value = false
                 AppState.status.value = "等待开播"
                 val why = r.error ?: "未知原因"
+                if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
+                if (r.title.isNotBlank()) AppState.title.value = r.title
                 if (failCount == 1 || failCount % 10 == 0) {
                     AppState.log("未开播：$why")
                 }
@@ -218,10 +232,35 @@ class MonitorService : Service() {
     // ---------------------------------------------------------------- 录制
 
     private suspend fun recordSession(webRid: String, first: ResolveResult?, manualUrl: String?) {
-        val dir = File(File(Prefs.recordRoot(), "records/$webRid"), stamp())
+        val openedAt = System.currentTimeMillis()
+        val nick = first?.nickName.orEmpty()
+        val title = first?.title.orEmpty()
+        val dir = Archive.sessionDir(nick, webRid, openedAt)
         dir.mkdirs()
+        val base = Archive.baseName(nick, title, openedAt)
+        logFile = Archive.logFile(dir, base)
+
         AppState.sessionDir.value = dir.absolutePath
+        AppState.startAt.value = openedAt
         AppState.bytes.value = 0L
+        AppState.nickName.value = nick
+        AppState.title.value = title
+        AppState.coverUrl.value = first?.coverUrl.orEmpty()
+        AppState.online.value = first?.userCount?.ifBlank { "-" } ?: "-"
+
+        // 监听.log 表头：与 PC 端一致（首行【主播】 - 标题，随后各档流地址）
+        quietly {
+            val head = buildString {
+                appendLine("【${nick.ifBlank { "未知主播" }}】 - $title")
+                appendLine("直播流地址：")
+                val ss = first?.streams.orEmpty()
+                if (ss.isEmpty()) appendLine("暂未获取到直播流地址")
+                else ss.forEach { appendLine("【${it.quality}】 ${it.url}") }
+                appendLine()
+            }
+            logFile?.writeText(head)
+        }
+        downloadCover(first?.coverUrl.orEmpty(), Archive.coverFile(dir, base), nick)
 
         var current: StreamOption? = when {
             manualUrl != null -> StreamOption("manual", manualUrl, false)
@@ -229,6 +268,7 @@ class MonitorService : Service() {
         }
         if (current == null) {
             AppState.log("没有可用地址，放弃本场")
+            logFile = null
             AppState.sessionDir.value = null
             return
         }
@@ -239,8 +279,9 @@ class MonitorService : Service() {
         while (running) {
             val opt = current ?: break
             seg++
-            val file = File(dir, "seg_%03d.flv".format(seg))
+            val file = Archive.segmentFile(dir, base, seg)
             AppState.status.value = "录制中（第 $seg 段）"
+            AppState.recording.value = true
             AppState.log("开始第 $seg 段：${opt.quality}")
 
             val reason = streamToFile(opt, file)
@@ -287,6 +328,32 @@ class MonitorService : Service() {
 
         AppState.sessionDir.value = null
         AppState.bytes.value = 0L
+        AppState.recording.value = false
+        logFile = null
+    }
+
+    /** 封面图落到 <场次目录>/xxx封面.jpg，失败无所谓 */
+    private fun downloadCover(url: String, dst: File, nick: String) {
+        if (url.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            quietly {
+                if (dst.exists()) return@quietly
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DouyinResolver.UA)
+                    .header("Referer", DouyinResolver.REFERER)
+                    .get()
+                    .build()
+                Http.client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body ?: return@use
+                    dst.outputStream().use { out -> body.byteStream().copyTo(out) }
+                    AppState.coverPath.value = dst.absolutePath
+                    AppState.log("封面已保存：${dst.name}")
+                }
+                if (!dst.exists()) AppState.log("封面下载失败（忽略）：$nick")
+            }
+        }
     }
 
     private suspend fun streamToFile(opt: StreamOption, file: File): StopReason =
@@ -347,7 +414,7 @@ class MonitorService : Service() {
     /** 上次被系统杀掉/装包打断时，分段只剩 .flv 没封片，这里开机补一次 */
     private fun sealLeftovers() {
         scope.launch(Dispatchers.IO) {
-            val root = File(Prefs.recordRoot(), "records")
+            val root = Archive.root()
             if (!root.exists()) return@launch
             val olds = root.walkTopDown()
                 .filter { it.isFile && it.extension == "flv" }
@@ -475,7 +542,4 @@ class MonitorService : Service() {
         quietly { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
     }
-
-    private fun stamp(): String =
-        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())
 }
