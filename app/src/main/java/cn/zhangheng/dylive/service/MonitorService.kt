@@ -56,7 +56,14 @@ class MonitorService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "monitor"
+
+        /** 开播/下播提醒的三条渠道：Android 8+ 声音与震动由渠道决定，只能按组合分开建 */
+        private const val CH_EVENT_SOUND = "event_sound"
+        private const val CH_EVENT_VIB = "event_vib"
+        private const val CH_EVENT_MUTE = "event_mute"
+
         private const val NOTIF_ID = 1001
+        private const val EVENT_ID = 1002
         private const val ACTION_START = "cn.zhangheng.dylive.action.START"
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
         private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
@@ -112,6 +119,10 @@ class MonitorService : Service() {
     /** 正在优雅停止：等主循环收尾、等封片跑完，再真正 stopSelf */
     @Volatile
     private var stopping = false
+
+    /** 上一轮是否在播：用来识别「开播 → 下播」的跳变，避免首轮探测就误报下播 */
+    @Volatile
+    private var wasLiving = false
 
     /** 还在跑的封片任务数，停止时等它归零，避免 200MB 的 flv 半途被 cancel 掉 */
     private val pendingSeals = AtomicInteger(0)
@@ -337,7 +348,10 @@ class MonitorService : Service() {
                         "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
                     )
                     liveLogged = true
+                    // 刚探测到开播：发一次开播提醒（铃声/震动按设置），之后同一场不再重复提醒
+                    notifyEvent(true)
                 }
+                wasLiving = true
 
                 if (recordWanted) {
                     recordSession(webRid, r, null)
@@ -357,6 +371,12 @@ class MonitorService : Service() {
                 liveLogged = false
                 AppState.living.value = false
                 AppState.status.value = "等待开播"
+                // 上一轮还在播、这一轮明确未开播 = 主播下播，发一次下播提醒。
+                // 网络/风控失败（retryable）不算下播，否则断网一次就误报
+                if (wasLiving && !r.retryable) {
+                    wasLiving = false
+                    notifyEvent(false)
+                }
                 // retryable = 网络/风控/在播但没拿到地址，属于 A 路失败，界面才给「兜底取流」
                 AppState.aRouteFailed.value = r.retryable
                 val why = r.error ?: "未知原因"
@@ -367,7 +387,7 @@ class MonitorService : Service() {
                     // 未开播也要缓存主播名：接口只在 data.user 里给，拿到了就记下来
                     Prefs.saveRoomInfo(webRid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(webRid) })
                 }
-                if (r.title.isNotBlank()) AppState.title.value = r.title
+                // 未开播时接口也会带上一场的标题，这里不写进界面：卡片该显示「当前未开播」
                 if (failCount == 1 || failCount % 10 == 0) {
                     AppState.log("未开播：$why")
                 }
@@ -708,6 +728,98 @@ class MonitorService : Service() {
                 }
             )
         }
+
+        // 开播/下播提醒单独走一套渠道：这类通知就是要提醒人，所以 IMPORTANCE_HIGH（会弹横幅）。
+        // 声音和震动在 Android 8+ 只认渠道设置，builder 上再 setSound/setVibrate 会被忽略，
+        // 因此按「响铃+震动 / 仅震动 / 静音」建成三条，发送时按设置挑一条，设置页改完立刻生效。
+        quietly {
+            if (nm.getNotificationChannel(CH_EVENT_SOUND) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        CH_EVENT_SOUND, "开播下播提醒（响铃+震动）", NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "主播开播/下播时弹出提醒，并响铃、震动"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    }
+                )
+            }
+            if (nm.getNotificationChannel(CH_EVENT_VIB) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        CH_EVENT_VIB, "开播下播提醒（仅震动）", NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "只震动，不出声"
+                        setSound(null, null)
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0, 400, 200, 400)
+                    }
+                )
+            }
+            if (nm.getNotificationChannel(CH_EVENT_MUTE) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        CH_EVENT_MUTE, "开播下播提醒（静音）", NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "只在通知栏留一条，不响也不震"
+                        setSound(null, null)
+                        enableVibration(false)
+                        setShowBadge(false)
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * 发一条开播 / 下播提醒。用户主动停止监听不算下播（那条路径不会走到这里）。
+     * 铃声/震动关到只剩静音时，用 IMPORTANCE_LOW 的静音渠道，不打扰人。
+     */
+    private fun notifyEvent(live: Boolean) {
+        if (!running || stopping) return
+        if (live && !Prefs.notifyLive) return
+        if (!live && !Prefs.notifyOffline) return
+
+        val rid = AppState.webRid.value.ifBlank { Prefs.webRid }
+        val nick = AppState.nickName.value.trim()
+            .ifBlank { Prefs.cachedNick(rid) }
+            .ifBlank { "主播" }
+        val channel = when {
+            Prefs.notifySound -> CH_EVENT_SOUND
+            Prefs.notifyVibrate -> CH_EVENT_VIB
+            else -> CH_EVENT_MUTE
+        }
+        val text = if (live) {
+            "$nick 正在直播 ｜ ${AppState.title.value.ifBlank { "点击进入面板" }} ｜ 房间 $rid"
+        } else {
+            "$nick 已下播 ｜ 房间 $rid"
+        }
+        quietly {
+            val open = PendingIntent.getActivity(
+                this, 4, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val n = NotificationCompat.Builder(this, channel)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(if (live) "开播提醒 · $nick" else "下播提醒 · $nick")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setWhen(System.currentTimeMillis())
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(EVENT_ID, n)
+        }
+        AppState.log(if (live) "已发送开播提醒（${channelName(channel)}）" else "已发送下播提醒（${channelName(channel)}）")
+    }
+
+    private fun channelName(id: String): String = when (id) {
+        CH_EVENT_SOUND -> "响铃+震动"
+        CH_EVENT_VIB -> "仅震动"
+        else -> "静音"
     }
 
     private fun contentText(custom: String?): String {
@@ -777,6 +889,8 @@ class MonitorService : Service() {
         AppState.log("正在停止：等待当前分段封片")
         // 点了停止就把上一场的开播信息清掉（开始时间/在线/清晰度/封面），别让卡片看着像还在播
         AppState.clearLiveInfo()
+        wasLiving = false
+        quietly { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(EVENT_ID) }
         // 只打断读流，让录制协程自己把这一段 close 掉并交给封片，不要 cancel 它
         quietly { activeCall?.cancel() }
         tickerJob?.cancel()

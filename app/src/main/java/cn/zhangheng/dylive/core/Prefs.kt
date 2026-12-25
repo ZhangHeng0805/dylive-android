@@ -36,6 +36,28 @@ object Prefs {
         get() = sp.getString("play_quality", "") ?: ""
         set(v) = sp.edit().putString("play_quality", v).apply()
 
+    // ------------------------------------------------------------ 开播 / 下播提醒
+
+    /** 开播提醒：主播一开播就发通知（独立于常驻的监听通知） */
+    var notifyLive: Boolean
+        get() = sp.getBoolean("notify_live", true)
+        set(v) = sp.edit().putBoolean("notify_live", v).apply()
+
+    /** 下播提醒：主播下播时发通知 */
+    var notifyOffline: Boolean
+        get() = sp.getBoolean("notify_offline", true)
+        set(v) = sp.edit().putBoolean("notify_offline", v).apply()
+
+    /** 提醒时响铃（关掉则只震动或完全静音） */
+    var notifySound: Boolean
+        get() = sp.getBoolean("notify_sound", true)
+        set(v) = sp.edit().putBoolean("notify_sound", v).apply()
+
+    /** 提醒时震动 */
+    var notifyVibrate: Boolean
+        get() = sp.getBoolean("notify_vibrate", true)
+        set(v) = sp.edit().putBoolean("notify_vibrate", v).apply()
+
     // ------------------------------------------------------------ 房间信息缓存
     // 头像/昵称只是给界面看的，不进归档；但缓存一份，下次开监听/开录制能立刻显示
 

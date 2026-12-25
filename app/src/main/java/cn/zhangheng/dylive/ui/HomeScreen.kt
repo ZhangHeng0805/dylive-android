@@ -1,17 +1,14 @@
 package cn.zhangheng.dylive.ui
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -58,9 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.ArchiveActivity
 import cn.zhangheng.dylive.PlayActivity
+import cn.zhangheng.dylive.SettingsActivity
 import cn.zhangheng.dylive.WebFallbackActivity
 import cn.zhangheng.dylive.core.AppState
-import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
@@ -111,9 +108,7 @@ fun HomeScreen() {
         }
     }
 
-    // 每秒顺带检查一次"所有文件访问"有没有被授权，去设置里开完回来界面立刻变
-    val allFiles = remember(now) { Archive.hasAllFiles() }
-
+    // 每秒刷一次 now：用于「已录制 时长」和通知栏那类随时间变化的内容
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -152,7 +147,8 @@ fun HomeScreen() {
                 statusText = statusText,
                 statusColor = statusColor,
                 statusBg = statusBg,
-                now = now
+                now = now,
+                onSettings = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }
             )
         }
     ) { pad ->
@@ -191,25 +187,13 @@ fun HomeScreen() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PrimaryButton(
-                            "＋ 新增直播监听",
-                            modifier = Modifier.weight(1.5f)
-                        ) {
+                        // 存储权限 / 电池优化 / 开播提醒都挪进设置页了（顶栏「设置」），这里只留主操作
+                        PrimaryButton("＋ 新增直播监听", Modifier.fillMaxWidth()) {
                             draftRid = rid
                             showAdd = true
                         }
-                        GhostButton(
-                            text = if (allFiles) "存储：公共" else "存储权限",
-                            modifier = Modifier.weight(0.85f),
-                            fg = if (allFiles) Panel.Sub else Panel.Danger
-                        ) { openStorageSettings(ctx) }
-                        GhostButton(
-                            text = "电池",
-                            modifier = Modifier.weight(0.55f)
-                        ) { openBatterySettings(ctx) }
                     }
                 }
             }
@@ -384,9 +368,15 @@ fun HomeScreen() {
     }
 }
 
-/** 页头：PC 左侧紫色渐变图标 + 「直播监听面板」+ 副标题，右侧状态胶囊 */
+/** 页头：PC 左侧紫色渐变图标 + 「直播监听面板」+ 副标题，右侧状态胶囊 + 设置入口 */
 @Composable
-private fun PanelHeader(statusText: String, statusColor: Color, statusBg: Color, now: Long) {
+private fun PanelHeader(
+    statusText: String,
+    statusColor: Color,
+    statusBg: Color,
+    now: Long,
+    onSettings: () -> Unit
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -450,6 +440,20 @@ private fun PanelHeader(statusText: String, statusColor: Color, statusBg: Color,
             }
             Spacer(Modifier.width(8.dp))
             Tag("● $statusText", statusColor, statusBg, 10)
+            Spacer(Modifier.width(6.dp))
+            // 设置入口：存储、电池、开播/下播提醒都在设置页里
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color.White)
+                    .border(1.dp, Panel.Line, RoundedCornerShape(7.dp))
+                    .clickable(onClick = onSettings)
+                    .padding(horizontal = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("设置", fontSize = 10.sp, color = Panel.Sub, fontWeight = FontWeight.Medium)
+            }
         }
         HorizontalDivider(color = Panel.Line)
     }
@@ -808,30 +812,4 @@ private fun durationText(ms: Long): String {
     val m = total % 3600 / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
-}
-
-private fun openBatterySettings(ctx: Context) {
-    val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-    if (runCatching { ctx.startActivity(intent) }.isFailure) {
-        Toast.makeText(ctx, "未找到电池优化设置", Toast.LENGTH_SHORT).show()
-    }
-}
-
-/** 申请「所有文件访问」，录像才能直接落到 /storage/emulated/0 公共目录 */
-private fun openStorageSettings(ctx: Context) {
-    if (Archive.hasAllFiles()) {
-        Toast.makeText(ctx, "已授权，录像存放在 ${Archive.root().absolutePath}", Toast.LENGTH_LONG).show()
-        return
-    }
-    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:${ctx.packageName}")
-        )
-    } else {
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-    }
-    if (runCatching { ctx.startActivity(intent) }.isFailure) {
-        Toast.makeText(ctx, "未找到存储权限设置页", Toast.LENGTH_SHORT).show()
-    }
 }
