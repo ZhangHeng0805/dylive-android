@@ -69,6 +69,11 @@ object Prefs {
 
     // ------------------------------------------------------------ 开播 / 下播提醒
 
+    /** 开播自动录制：监听中检测到开播就直接开录，不用手动点 */
+    var autoRecord: Boolean
+        get() = sp.getBoolean("auto_record", false)
+        set(v) = sp.edit().putBoolean("auto_record", v).apply()
+
     /** 开播提醒：主播一开播就发通知（独立于常驻的监听通知） */
     var notifyLive: Boolean
         get() = sp.getBoolean("notify_live", true)

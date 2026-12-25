@@ -91,6 +91,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var segMb by remember { mutableIntStateOf(Prefs.segMb) }
     // 监听刷新间隔（秒）
     var pollSec by remember { mutableIntStateOf(Prefs.pollSec) }
+    // 开播自动录制
+    var autoRec by remember { mutableStateOf(Prefs.autoRecord) }
     var pollEdit by remember { mutableStateOf(false) }
     var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
@@ -267,6 +269,23 @@ private fun SettingsScreen(onExit: () -> Unit) {
                                 openAppNotificationSettings(ctx)
                                 tick++
                             }
+                        }
+                    }
+                }
+            }
+
+            // ---------------- 自动录制 ----------------
+            item { SectionTitle("自动录制") }
+            item {
+                PanelCard {
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            "开播自动录制",
+                            "监听中一检测到开播就自动开始录，不用再点「开始录制」；手动停止录制后本场不再自动录，下播或换台后恢复",
+                            autoRec
+                        ) {
+                            autoRec = it
+                            Prefs.autoRecord = it
                         }
                     }
                 }

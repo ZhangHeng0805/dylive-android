@@ -144,6 +144,10 @@ class MonitorService : Service() {
     @Volatile
     private var recordWanted = false
 
+    /** 本场被用户手动停过录制：即使开了「开播自动录制」也不再自动开，下播或换台后恢复 */
+    @Volatile
+    private var autoRecBlocked = false
+
     /** 同一份意图同步给界面，按钮才能合并成「开始录制 / 停止录制」一个键 */
     private fun setRecordWanted(v: Boolean) {
         recordWanted = v
@@ -304,6 +308,8 @@ class MonitorService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_STOP_RECORD -> {
+                // 用户主动停的：本场别再自动开录，否则「停止」按钮等于没用
+                autoRecBlocked = true
                 setRecordWanted(false)
                 if (AppState.recording.value) {
                     AppState.status.value = "停止录制中…"
@@ -320,7 +326,10 @@ class MonitorService : Service() {
                 updateNotification()
                 return START_STICKY
             }
-            ACTION_START_RECORD -> setRecordWanted(true)
+            ACTION_START_RECORD -> {
+                autoRecBlocked = false
+                setRecordWanted(true)
+            }
             ACTION_REFRESH -> {
                 // 卡片上的刷新按钮：叫停主循环的等待，马上重探一轮（服务没在跑就往下走正常启动流程）
                 if (running) {
@@ -415,6 +424,8 @@ class MonitorService : Service() {
         AppState.monitoring.value = true
         // 使用统计：先记下要上报的房间，等首轮接口回来再发，这样第一次监听新房间也能带上昵称
         markStatPending(rid)
+        // 每次开始监听都重新给「开播自动录制」一次机会
+        autoRecBlocked = false
         // 记进「最近监听」，方便下次一键切回来（昵称拿到后还会再刷一次）
         Prefs.pushRecent(rid)
         AppState.log(
@@ -445,6 +456,8 @@ class MonitorService : Service() {
                 // 换台也算一次「开始监听」，同样等首轮接口回来再报
                 markStatPending(rid)
                 wasLiving = false
+                // 新房间从头算，别把上一个房间手动停录的影响带过来
+                autoRecBlocked = false
                 liveLogged = false
                 failCount = 0
                 updateNotification()
@@ -501,6 +514,13 @@ class MonitorService : Service() {
                 }
                 wasLiving = true
 
+                // 开播自动录制：开着这个开关、当前没在录、本场也没被手动停过，就跟着开播自动开录
+                if (!recordWanted && Prefs.autoRecord && !autoRecBlocked) {
+                    AppState.log("检测到开播，按设置自动开始录制")
+                    autoRecBlocked = false
+                    setRecordWanted(true)
+                }
+
                 if (recordWanted) {
                     recordSession(rid, r, null)
                     AppState.living.value = false
@@ -523,6 +543,8 @@ class MonitorService : Service() {
                 // 网络/风控失败（retryable）不算下播，否则断网一次就误报
                 if (wasLiving && !r.retryable) {
                     wasLiving = false
+                    // 下播了，这一场结束：之前手动停录的抑制也一起清掉，下次开播照常自动录
+                    autoRecBlocked = false
                     notifyEvent(false)
                 }
                 // retryable = 网络/风控/在播但没拿到地址，属于 A 路失败，界面才给「兜底取流」
