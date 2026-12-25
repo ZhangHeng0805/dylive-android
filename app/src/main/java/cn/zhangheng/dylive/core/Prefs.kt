@@ -155,4 +155,51 @@ object Prefs {
         sp.edit().putString("recent_rooms", "").apply()
         AppState.syncRecents()
     }
+
+    // ------------------------------------------------------------ 使用统计上报
+    // 把设备与使用事件回传 PC 端 /client-info（和网页埋点同一个接口、同一套字段）
+    // 接口地址不写死：从 GitHub Pages 的 config.json 读 redirectUrl，隧道换域名后自动跟上
+
+    /** 是否允许上报（设置页可关，默认开） */
+    var statEnabled: Boolean
+        get() = sp.getBoolean("stat_enabled", true)
+        set(v) = sp.edit().putBoolean("stat_enabled", v).apply()
+
+    /** 匿名安装 ID：10 位数字，和 PC 端网页埋点的 cid 同形，首次生成后一直复用 */
+    var statId: String
+        get() = sp.getString("stat_id", "") ?: ""
+        set(v) = sp.edit().putString("stat_id", v).apply()
+
+    /** 从 config.json 解析出的接口根地址（形如 https://xxx.cpolar.top，不含 /client-info） */
+    var statBase: String
+        get() = sp.getString("stat_base", "") ?: ""
+        set(v) = sp.edit().putString("stat_base", v).apply()
+
+    /**
+     * 手动指定的接口根地址，非空时优先于 config.json。
+     * 备用线路全断、或者隧道地址还没同步到 CDN 时，用户自己填一次就能继续收数据。
+     */
+    var statManual: String
+        get() = sp.getString("stat_manual", "") ?: ""
+        set(v) = sp.edit().putString("stat_manual", v).apply()
+
+    /** 上次拉通的那个配置源下标，下次优先试它，省得每次先在连不上的源上等满超时 */
+    var statSrc: Int
+        get() = sp.getInt("stat_src", -1)
+        set(v) = sp.edit().putInt("stat_src", v).apply()
+
+    /** 上次拿到接口地址的时间，超过 6 小时重新拉 config.json */
+    var statBaseAt: Long
+        get() = sp.getLong("stat_base_at", 0L)
+        set(v) = sp.edit().putLong("stat_base_at", v).apply()
+
+    /** 上次心跳时间：常驻不重启的设备也靠它保持在报表里可见 */
+    var statBeatAt: Long
+        get() = sp.getLong("stat_beat_at", 0L)
+        set(v) = sp.edit().putLong("stat_beat_at", v).apply()
+
+    /** 最近一次上报结果（如「20:31:02 成功」），设置页直接展示 */
+    var statLastResult: String
+        get() = sp.getString("stat_last", "") ?: ""
+        set(v) = sp.edit().putString("stat_last", v).apply()
 }

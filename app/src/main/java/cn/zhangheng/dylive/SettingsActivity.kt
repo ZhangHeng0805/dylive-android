@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.UsageReporter
 import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
 import cn.zhangheng.dylive.ui.PanelCard
@@ -95,6 +98,14 @@ private fun SettingsScreen(onExit: () -> Unit) {
     val allFiles = remember(tick) { Archive.hasAllFiles() }
     val batteryOk = remember(tick) { isIgnoringBattery(ctx) }
     val notifOk = remember(tick) { notifEnabled(ctx) }
+    // 使用统计：开关、从 config.json 拿到的接口地址、最近一次上报结果
+    var statOn by remember { mutableStateOf(Prefs.statEnabled) }
+    var statBase by remember { mutableStateOf(UsageReporter.base()) }
+    var statLast by remember { mutableStateOf(Prefs.statLastResult) }
+    // 手填接口地址的弹窗（CDN 全断或隧道刚换域名时的兜底）
+    var baseEdit by remember { mutableStateOf(false) }
+    // 上报跑在后台线程，回调统一丢回主线程再改 Compose 状态
+    val ui = remember { Handler(Looper.getMainLooper()) }
 
     Scaffold(
         containerColor = Panel.Bg,
@@ -338,6 +349,48 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
+            // ---------------- 使用统计 ----------------
+            item { SectionTitle("使用统计") }
+            item {
+                PanelCard {
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            "发送使用统计",
+                            "回传设备型号、系统版本与监听/录制事件（时长、清晰度、房间号），不含视频与截图",
+                            statOn
+                        ) {
+                            statOn = it
+                            Prefs.statEnabled = it
+                        }
+                        RowDivider()
+                        InfoRow(
+                            "上报接口",
+                            (if (Prefs.statManual.isNotBlank()) "手动 · " else "自动 · ") +
+                                statBase.ifBlank { "未获取，点这里填" },
+                            null
+                        ) { baseEdit = true }
+                        RowDivider()
+                        InfoRow("上次上报", statLast.ifBlank { "还没有记录，点一下试发" }, null, Panel.Primary) {
+                            UsageReporter.test { msg ->
+                                ui.post {
+                                    statLast = Prefs.statLastResult
+                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        RowDivider()
+                        Text(
+                            "走 PC 端同一条埋点接口（POST /client-info）：地址从 GitHub Pages 上的 config.json 读，" +
+                                "PC 端换了隧道域名 App 会自动跟上；PC 端没开机时事件先存在本机，下次连着网再补发，" +
+                                "最多留 30 条。关掉开关后整条链路都不再发请求。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
             // ---------------- 关于 ----------------
             item { SectionTitle("关于") }
             item {
@@ -397,6 +450,27 @@ private fun SettingsScreen(onExit: () -> Unit) {
             }
         )
     }
+
+    // 接口地址手填：留空就回到自动（从 config.json 拉），填了就直接用这个根地址
+    if (baseEdit) {
+        TextDialog(
+            title = "上报接口",
+            hint = "https://xxx.cpolar.top",
+            desc = "填 PC 端当前隧道/域名根地址，会自动补 /client-info；留空则自动从 config.json 获取",
+            init = Prefs.statManual,
+            onDismiss = { baseEdit = false },
+            onConfirm = { v ->
+                Prefs.statManual = v.trim()
+                baseEdit = false
+                UsageReporter.refreshBase { msg ->
+                    ui.post {
+                        statBase = UsageReporter.base()
+                        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        )
+    }
 }
 
 /** 数字输入弹窗：只收数字，落在 [min, max] 区间内才能确定；max 不传就是不设上限 */
@@ -444,9 +518,45 @@ private fun NumberDialog(
     )
 }
 
+/** 文本输入弹窗：接口地址这类允许留空的短文本 */
 @Composable
-private fun SectionTitle(text: String) {
-    Row(
+private fun TextDialog(
+    title: String,
+    hint: String,
+    desc: String,
+    init: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(init) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(300) },
+                    label = { Text(hint) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(desc, fontSize = 9.sp, color = Panel.Muted)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text) }) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
+
+@Composable
+private fun SectionTitle(text: String) {    Row(
         modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
