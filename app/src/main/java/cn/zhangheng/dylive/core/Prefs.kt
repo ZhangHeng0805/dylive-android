@@ -39,24 +39,22 @@ object Prefs {
     // ------------------------------------------------------------ 录制分段
     // 两条上限任一到点就自动封片换新文件，录制不中断；改完从下一段开始生效
 
-    /** 单段最长时长（分钟） */
+    /** 单段最长时长（分钟），最小 1 分钟、上限不设 */
     var segMin: Int
-        get() = sp.getInt("seg_min", DEFAULT_SEG_MIN).coerceIn(SEG_MIN_RANGE)
-        set(v) = sp.edit().putInt("seg_min", v.coerceIn(SEG_MIN_RANGE)).apply()
+        get() = sp.getInt("seg_min", DEFAULT_SEG_MIN).coerceAtLeast(SEG_MIN_FLOOR)
+        set(v) = sp.edit().putInt("seg_min", v.coerceAtLeast(SEG_MIN_FLOOR)).apply()
 
-    /** 单段最大体积（MB） */
+    /** 单段最大体积（MB），最小 1MB、上限不设 */
     var segMb: Int
-        get() = sp.getInt("seg_mb", DEFAULT_SEG_MB).coerceIn(SEG_MB_RANGE)
-        set(v) = sp.edit().putInt("seg_mb", v.coerceIn(SEG_MB_RANGE)).apply()
+        get() = sp.getInt("seg_mb", DEFAULT_SEG_MB).coerceAtLeast(SEG_MB_FLOOR)
+        set(v) = sp.edit().putInt("seg_mb", v.coerceAtLeast(SEG_MB_FLOOR)).apply()
 
     const val DEFAULT_SEG_MIN = 10
     const val DEFAULT_SEG_MB = 500
 
-    /** 1 分钟～3 小时 */
-    val SEG_MIN_RANGE = 1..180
-
-    /** 20MB～8GB */
-    val SEG_MB_RANGE = 20..8192
+    /** 分段取值下限，上限不设（填多少用多少） */
+    const val SEG_MIN_FLOOR = 1
+    const val SEG_MB_FLOOR = 1
 
     // ------------------------------------------------------------ 开播 / 下播提醒
 

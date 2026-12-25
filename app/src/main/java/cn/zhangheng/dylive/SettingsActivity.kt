@@ -320,14 +320,14 @@ private fun SettingsScreen(onExit: () -> Unit) {
         }
     }
 
-    // 分段数值编辑：弹出数字输入，范围之外直接禁用「确定」
+    // 分段数值编辑：弹出数字输入，只要求不小于下限，上限不设
     segEdit?.let { mode ->
         val isMin = mode == "min"
         NumberDialog(
             title = if (isMin) "单段时长" else "单段大小",
             unit = if (isMin) "分钟" else "MB",
             init = if (isMin) segMin else segMb,
-            range = if (isMin) Prefs.SEG_MIN_RANGE else Prefs.SEG_MB_RANGE,
+            min = if (isMin) Prefs.SEG_MIN_FLOOR else Prefs.SEG_MB_FLOOR,
             onDismiss = { segEdit = null },
             onConfirm = { v ->
                 if (isMin) {
@@ -343,19 +343,19 @@ private fun SettingsScreen(onExit: () -> Unit) {
     }
 }
 
-/** 数字输入弹窗：只收数字，范围外的值不让确定 */
+/** 数字输入弹窗：只收数字，不小于下限即可确定，上限不设 */
 @Composable
 private fun NumberDialog(
     title: String,
     unit: String,
     init: Int,
-    range: IntRange,
+    min: Int,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
     var text by remember { mutableStateOf(init.toString()) }
     val n = text.toIntOrNull()
-    val ok = n != null && n in range
+    val ok = n != null && n >= min
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
@@ -363,7 +363,7 @@ private fun NumberDialog(
             Column {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { s -> text = s.filter { it.isDigit() }.take(5) },
+                    onValueChange = { s -> text = s.filter { it.isDigit() }.take(6) },
                     label = { Text(unit) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -371,7 +371,7 @@ private fun NumberDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "可填 ${range.first}–${range.last} $unit" + if (!ok && text.isNotEmpty()) "，当前值不在范围内" else "",
+                    "最小 $min $unit，上限不设" + if (!ok && text.isNotEmpty()) "，当前值太小" else "",
                     fontSize = 9.sp,
                     color = if (!ok && text.isNotEmpty()) Panel.Danger else Panel.Muted
                 )
