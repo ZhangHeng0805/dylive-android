@@ -17,7 +17,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 /**
@@ -66,17 +65,10 @@ object UsageReporter {
     /** config.json 缓存时间：隧道地址不会频繁变，6 小时拉一次足够 */
     private const val CONFIG_TTL = 6 * 60 * 60 * 1000L
 
-    /** 心跳间隔：常驻不重启的设备也要在报表里留下"今天还在用" */
-    private const val BEAT_GAP = 12 * 60 * 60 * 1000L
-
     /** 事件种类，path 进 `dl`（报表里当页面地址），label 进 `dt`（报表里当标题） */
     enum class Kind(val path: String, val label: String) {
         LAUNCH("launch", "启动"),
         MONITOR_START("monitor-start", "开始监听"),
-        MONITOR_STOP("monitor-stop", "停止监听"),
-        RECORD_START("record-start", "开始录制"),
-        RECORD_STOP("record-stop", "结束录制"),
-        BEAT("beat", "运行中"),
         TEST("test", "手动测试");
     }
 
@@ -86,9 +78,6 @@ object UsageReporter {
 
     /** 每个进程只报一次「启动」，Activity 重建/转屏不重复 */
     private val bootOnce = AtomicBoolean(false)
-
-    /** 进程内心跳节流，省得每秒一跳的 ticker 反复读 SharedPreferences */
-    private val beatMark = AtomicLong(0L)
 
     /**
      * 超时压到 4 秒：配置源最多三个，最坏情况也就是十几秒的后台等待；
@@ -115,59 +104,29 @@ object UsageReporter {
     fun onProcessStart() {
         if (!bootOnce.compareAndSet(false, true)) return
         if (!Prefs.statEnabled) return
-        // 启动这条本身就当一次心跳，免得刚开 App 又补一条「运行中」
-        val now = System.currentTimeMillis()
-        beatMark.set(now)
-        Prefs.statBeatAt = now
         submit {
             ensureBase(false)
             send(Kind.LAUNCH, "")
         }
     }
 
-    fun monitorStart(rid: String) = submit {
-        ensureBase(false)
-        send(Kind.MONITOR_START, if (rid.isBlank()) "" else "房间 $rid")
-    }
-
-    fun monitorStop(ms: Long) = submit {
-        ensureBase(false)
-        send(Kind.MONITOR_STOP, if (ms > 0) "已监听 ${dur(ms)}" else "")
-    }
-
-    fun recordStart() = submit {
-        ensureBase(false)
-        send(Kind.RECORD_START, "")
-    }
-
-    /** [ms] 小于等于 0 表示这一场根本没写进过字节（点了录制但一直没开播），不再发空事件 */
-    fun recordStop(ms: Long, bytes: Long, quality: String) {
-        if (ms <= 0) return
-        val q = Quality.zh(quality).takeIf { it.isNotBlank() && it != "-" }
-        submit {
-            ensureBase(false)
-            val detail = listOf(dur(ms), size(bytes), q ?: "").filter { it.isNotBlank() }.joinToString(" · ")
-            send(Kind.RECORD_STOP, detail)
-        }
-    }
-
     /**
-     * 心跳：录制/监听跑着的时候由服务里的 ticker 顺手调，内部按 [BEAT_GAP] 节流。
-     * 不新建定时器，前台服务本来就在跳，搭个顺风车最省电。
+     * 开始监听：带上房间昵称（优先用缓存的房间信息，还没识别出来就退化成房间号），
+     * 房间号另外拼进 `dl`，报表里点开地址就能对上是哪个直播间。
+     * 只在监听真正跑起来时发这一条，停止、录制都不再上报。
      */
-    fun beatIfDue(detail: String) {
-        if (!Prefs.statEnabled) return
-        val now = System.currentTimeMillis()
-        val mark = beatMark.get()
-        if (mark == 0L) {
-            beatMark.set(Prefs.statBeatAt)
+    fun monitorStart(rid: String) {
+        val id = rid.trim()
+        val nick = if (id.isBlank()) "" else Prefs.cachedNick(id)
+        val detail = when {
+            nick.isNotBlank() -> nick
+            id.isNotBlank() -> "房间 $id"
+            else -> ""
         }
-        if (now - beatMark.get() < BEAT_GAP) return
-        beatMark.set(now)
-        Prefs.statBeatAt = now
+        val query = if (id.isBlank()) "" else "?rid=$id"
         submit {
             ensureBase(false)
-            send(Kind.BEAT, detail)
+            send(Kind.MONITOR_START, detail, query)
         }
     }
 
@@ -200,27 +159,6 @@ object UsageReporter {
 
     /** 当前接口根地址，给设置页展示 */
     fun base(): String = Prefs.statBase
-
-    /** 时长文案：1小时23分 / 12分34秒 / 45秒 */
-    fun dur(ms: Long): String {
-        val s = ms / 1000
-        val h = s / 3600
-        val m = s % 3600 / 60
-        val sec = s % 60
-        return when {
-            h > 0 -> "${h}小时${m}分"
-            m > 0 -> "${m}分${sec}秒"
-            else -> "${sec}秒"
-        }
-    }
-
-    /** 体积文案，和归档、通知栏同一口径 */
-    fun size(b: Long): String = when {
-        b >= 1L shl 30 -> String.format(Locale.CHINA, "%.1fGB", b / 1073741824.0)
-        b >= 1L shl 20 -> String.format(Locale.CHINA, "%.1fMB", b / 1048576.0)
-        b > 0 -> "${b / 1024}KB"
-        else -> ""
-    }
 
     // ------------------------------------------------------------ 内部实现
 
@@ -279,21 +217,21 @@ object UsageReporter {
         null
     }
 
-    private fun send(kind: Kind, detail: String) {
+    private fun send(kind: Kind, detail: String, query: String = "") {
         if (!Prefs.statEnabled) return
-        appendToQueue(bodyOf(kind, detail))
+        appendToQueue(bodyOf(kind, detail, query))
         flush()
     }
 
     /** 按 PC 端 `client-info` 认的老字段名组装请求体 */
-    private fun bodyOf(kind: Kind, detail: String): String {
+    private fun bodyOf(kind: Kind, detail: String, query: String = ""): String {
         val ctx = App.ctx()
         val dm = ctx.resources.displayMetrics
         val title = (kind.label + if (detail.isBlank()) "" else " · $detail").take(200)
         val c = JSONObject()
             .put("cid", installId())
             .put("dt", title)
-            .put("dl", "android://${kind.path}")
+            .put("dl", "android://${kind.path}$query")
             .put("os", "Android")
             .put("osv", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
             .put("bs", APP_LABEL)

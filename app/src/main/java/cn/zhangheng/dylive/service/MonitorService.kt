@@ -146,29 +146,8 @@ class MonitorService : Service() {
 
     /** 同一份意图同步给界面，按钮才能合并成「开始录制 / 停止录制」一个键 */
     private fun setRecordWanted(v: Boolean) {
-        val was = recordWanted
         recordWanted = v
         AppState.recordWanted.value = v
-        if (was == v) return
-        // 使用统计：一次「开录制 → 停录制」只报一对事件，分段续录不再重复。
-        // 停止时这一场的真实录制量还在 AppState 里（clearLiveInfo 之前），先取快照再交出去。
-        if (v) {
-            UsageReporter.recordStart()
-        } else {
-            UsageReporter.recordStop(AppState.recMs.value, AppState.bytes.value, AppState.quality.value)
-        }
-    }
-
-    /** 本次监听开始的时刻，停止/异常退出时用来算时长（0 表示还没开始或已经报过） */
-    @Volatile
-    private var monitorStartAt = 0L
-
-    /** 上报一次「停止监听」；重复调用只算一次，避免 shutdown + onDestroy 各报一条 */
-    private fun reportMonitorStop() {
-        val start = monitorStartAt
-        if (start <= 0L) return
-        monitorStartAt = 0L
-        UsageReporter.monitorStop(System.currentTimeMillis() - start)
     }
 
     /** 正在优雅停止：等主循环收尾、等封片跑完，再真正 stopSelf */
@@ -367,11 +346,6 @@ class MonitorService : Service() {
                     // 录制中通知要跟着「已录时长/已写大小」走，1 秒一跳；平时 20 秒刷一次就够
                     delay(if (AppState.recording.value) 1_000 else 20_000)
                     updateNotification()
-                    // 使用统计的心跳搭这趟顺风车：内部按 12 小时节流，多数时候只是一次内存比较
-                    UsageReporter.beatIfDue(
-                        if (AppState.recording.value) "录制中 · 本场 ${UsageReporter.dur(AppState.recMs.value)}"
-                        else "监听中"
-                    )
                 }
             }
             if (intent?.action == ACTION_START_RECORD) AppState.log("已开启录制：开播即录")
@@ -390,8 +364,6 @@ class MonitorService : Service() {
     override fun onDestroy() {
         running = false
         setRecordWanted(false)
-        // 被系统回收/异常退出也留一条「停止监听」，否则报表里会挂着一场没有结尾的监听
-        reportMonitorStop()
         AppState.monitoring.value = false
         AppState.recording.value = false
         // 兜底再清一次：服务被系统回收/异常退出时，卡片也不该挂着上一场的开播信息
@@ -416,7 +388,7 @@ class MonitorService : Service() {
         AppState.log("开始监听 $rid，探测间隔 ${Prefs.pollSec}s")
         AppState.webRid.value = rid
         AppState.monitoring.value = true
-        monitorStartAt = System.currentTimeMillis()
+        // 使用统计：记录一条「开始监听」，带昵称；还没识别出来就用房间号兜底
         UsageReporter.monitorStart(rid)
         // 记进「最近监听」，方便下次一键切回来（昵称拿到后还会再刷一次）
         Prefs.pushRecent(rid)
@@ -1164,7 +1136,6 @@ class MonitorService : Service() {
         stopping = true
         running = false
         setRecordWanted(false)
-        reportMonitorStop()
         releaseLocks()
         AppState.living.value = false
         AppState.status.value = "停止中…"

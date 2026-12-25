@@ -211,11 +211,6 @@ object Prefs {
         get() = sp.getLong("stat_base_at", 0L)
         set(v) = sp.edit().putLong("stat_base_at", v).apply()
 
-    /** 上次心跳时间：常驻不重启的设备也靠它保持在报表里可见 */
-    var statBeatAt: Long
-        get() = sp.getLong("stat_beat_at", 0L)
-        set(v) = sp.edit().putLong("stat_beat_at", v).apply()
-
     /** 最近一次上报结果（如「20:31:02 成功」），设置页直接展示 */
     var statLastResult: String
         get() = sp.getString("stat_last", "") ?: ""

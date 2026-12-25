@@ -356,7 +356,7 @@ private fun SettingsScreen(onExit: () -> Unit) {
                     Column(Modifier.fillMaxWidth()) {
                         SwitchRow(
                             "发送使用统计",
-                            "回传设备型号、系统版本与监听/录制事件（时长、清晰度、房间号），不含视频与截图",
+                            "回传设备型号、系统版本，以及「启动」「开始监听」两条事件（带房间昵称与房间号），不含视频与截图",
                             statOn
                         ) {
                             statOn = it
