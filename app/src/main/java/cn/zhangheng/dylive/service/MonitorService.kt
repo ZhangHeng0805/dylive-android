@@ -378,6 +378,31 @@ class MonitorService : Service() {
 
     // ---------------------------------------------------------------- 主循环
 
+    /** 待上报「开始监听」的房间号：等首轮接口回来再发，第一次监听新房间也就能带上昵称 */
+    @Volatile
+    private var statPendingRid: String? = null
+
+    /** 开始等昵称的时刻：接口一直不通也不能让这条事件永远不发 */
+    @Volatile
+    private var statPendingAt = 0L
+
+    private fun markStatPending(rid: String) {
+        statPendingRid = rid
+        statPendingAt = System.currentTimeMillis()
+    }
+
+    /**
+     * 首轮探测回来后补发「开始监听」：昵称优先用接口这一轮给的，其次才是本地缓存。
+     * 接口失败（retryable）就再等下一轮；最多等 2 分钟，之后按房间号兜底报一条，免得整条漏记。
+     */
+    private fun flushStatPending(r: ResolveResult) {
+        val rid = statPendingRid ?: return
+        val waited = System.currentTimeMillis() - statPendingAt
+        if (r.nickName.isBlank() && r.retryable && waited < 120_000) return
+        statPendingRid = null
+        UsageReporter.monitorStart(rid, r.nickName)
+    }
+
     private suspend fun monitorLoop() {
         var rid = Prefs.webRid
         if (rid.isBlank()) {
@@ -388,8 +413,8 @@ class MonitorService : Service() {
         AppState.log("开始监听 $rid，探测间隔 ${Prefs.pollSec}s")
         AppState.webRid.value = rid
         AppState.monitoring.value = true
-        // 使用统计：记录一条「开始监听」，带昵称；还没识别出来就用房间号兜底
-        UsageReporter.monitorStart(rid)
+        // 使用统计：先记下要上报的房间，等首轮接口回来再发，这样第一次监听新房间也能带上昵称
+        markStatPending(rid)
         // 记进「最近监听」，方便下次一键切回来（昵称拿到后还会再刷一次）
         Prefs.pushRecent(rid)
         AppState.log(
@@ -417,6 +442,8 @@ class MonitorService : Service() {
                 AppState.clearLiveInfo()
                 restoreRoomInfo(rid)
                 Prefs.pushRecent(rid)
+                // 换台也算一次「开始监听」，同样等首轮接口回来再报
+                markStatPending(rid)
                 wasLiving = false
                 liveLogged = false
                 failCount = 0
@@ -438,6 +465,8 @@ class MonitorService : Service() {
             val r = DouyinResolver.resolve(rid)
             // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
             AppState.lastRefreshAt.value = System.currentTimeMillis()
+            // 首轮结果到手，补发「开始监听」（带昵称 + 房间号）；之后每轮都是空操作
+            flushStatPending(r)
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
                 AppState.aRouteFailed.value = false

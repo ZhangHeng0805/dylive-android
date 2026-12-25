@@ -111,13 +111,14 @@ object UsageReporter {
     }
 
     /**
-     * 开始监听：带上房间昵称（优先用缓存的房间信息，还没识别出来就退化成房间号），
+     * 开始监听：调用方等首轮接口回来后再调，把接口刚拿到的昵称传进来（[nickHint]）。
+     * 昵称优先取接口的，其次取本地缓存的房间信息，都没有才退化成房间号；
      * 房间号另外拼进 `dl`，报表里点开地址就能对上是哪个直播间。
      * 只在监听真正跑起来时发这一条，停止、录制都不再上报。
      */
-    fun monitorStart(rid: String) {
+    fun monitorStart(rid: String, nickHint: String = "") {
         val id = rid.trim()
-        val nick = if (id.isBlank()) "" else Prefs.cachedNick(id)
+        val nick = nickHint.trim().ifBlank { if (id.isBlank()) "" else Prefs.cachedNick(id) }
         val detail = when {
             nick.isNotBlank() -> nick
             id.isNotBlank() -> "房间 $id"
