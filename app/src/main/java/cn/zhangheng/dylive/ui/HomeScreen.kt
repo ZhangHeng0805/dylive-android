@@ -175,24 +175,6 @@ fun HomeScreen() {
         ) {
             item { Spacer(Modifier.height(10.dp)) }
 
-            // ---------------- 统计卡 ----------------
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatCard(
-                        "总监控房间", if (rid.isBlank()) "0" else "1", 0,
-                        Panel.Primary, Panel.SoftPrimary, Modifier.weight(1f)
-                    )
-                    StatCard(
-                        "正在直播", if (living) "1" else "0", 1,
-                        Panel.Ok, Panel.SoftOk, Modifier.weight(1f)
-                    )
-                    StatCard(
-                        "正在录制", if (recording) "1" else "0", 2,
-                        Panel.Warn, Panel.SoftWarn, Modifier.weight(1f)
-                    )
-                }
-            }
-
             // ---------------- 工具条 ----------------
             item {
                 PanelCard {
@@ -687,39 +669,6 @@ private fun PanelHeader(
             }
         }
         HorizontalDivider(color = Panel.Line)
-    }
-}
-
-/** 统计卡：左侧 label + 大数字，右侧圆角彩色图标（PC 三张卡的结构） */
-@Composable
-private fun StatCard(
-    label: String,
-    value: String,
-    iconKind: Int,
-    iconFg: Color,
-    iconBg: Color,
-    modifier: Modifier = Modifier
-) {
-    PanelCard(modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    label,
-                    fontSize = 9.sp,
-                    color = Panel.Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
-            }
-            StatIcon(iconKind, iconFg, iconBg)
-        }
     }
 }
 

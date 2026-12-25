@@ -179,56 +179,6 @@ fun DangerButton(
     }
 }
 
-/** 统计卡右侧的彩色图标：PC 那三个小方块（房间网格 / 直播圆环 / 录制实心） */
-@Composable
-fun StatIcon(kind: Int, fg: Color, bg: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(bg),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(Modifier.size(16.dp)) {
-            val w = size.width
-            val h = size.height
-            val stroke = Stroke(width = maxOf(1.2f, w / 12f))
-            when (kind) {
-                // 房间网格：2x2 方块
-                0 -> {
-                    val gap = w * 0.16f
-                    val cell = (w - gap) / 2f
-                    for (r in 0..1) for (c in 0..1) {
-                        drawRoundRect(
-                            color = fg,
-                            topLeft = Offset(c * (cell + gap), r * (cell + gap)),
-                            size = androidx.compose.ui.geometry.Size(cell, cell),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 10f),
-                            style = stroke
-                        )
-                    }
-                }
-                // 直播：圆环 + 中心点
-                1 -> {
-                    drawCircle(color = fg, radius = w * 0.42f, center = Offset(w / 2, h / 2), style = stroke)
-                    drawCircle(color = fg, radius = w * 0.16f, center = Offset(w / 2, h / 2))
-                }
-                // 录制：实心点 + 环
-                else -> {
-                    drawRoundRect(
-                        color = fg,
-                        topLeft = Offset(0f, h * 0.1f),
-                        size = androidx.compose.ui.geometry.Size(w, h * 0.8f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 8f),
-                        style = stroke
-                    )
-                    drawCircle(color = fg, radius = w * 0.18f, center = Offset(w / 2, h / 2))
-                }
-            }
-        }
-    }
-}
-
 /** 卡片里的一列指标：label 9sp 灰在上、值 11sp 深在下（PC 的 .lml-info-item 两行结构） */
 @Composable
 fun Metric(label: String, value: String, modifier: Modifier = Modifier) {

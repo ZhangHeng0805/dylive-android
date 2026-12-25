@@ -152,7 +152,7 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         RowDivider()
                         Text(
                             "没开播时每隔这么久问一次抖音「开播了吗」，开播后按同样节奏刷新在线人数、点赞数等数据。" +
-                                "间隔越短越及时，但太频繁容易触发风控，建议 60 秒以上；改完下一轮等待就用新值，正在进行的监听不用重启。",
+                                "默认 60 秒、最短 30 秒；间隔越短越及时，但太频繁容易触发风控。改完下一轮等待就用新值，正在进行的监听不用重启。",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)

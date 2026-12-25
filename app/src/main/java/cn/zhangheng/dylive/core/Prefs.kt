@@ -14,9 +14,9 @@ object Prefs {
         get() = sp.getString("web_rid", "") ?: ""
         set(v) = sp.edit().putString("web_rid", v.trim()).apply()
 
-    /** 未开播时的轮询间隔（秒），10～3600，改完下一轮等待就用新值 */
+    /** 未开播时的轮询间隔（秒），30～3600，改完下一轮等待就用新值 */
     var pollSec: Int
-        get() = sp.getInt("poll_sec", 120).coerceIn(POLL_MIN, POLL_MAX)
+        get() = sp.getInt("poll_sec", DEFAULT_POLL_SEC).coerceIn(POLL_MIN, POLL_MAX)
         set(v) {
             val s = v.coerceIn(POLL_MIN, POLL_MAX)
             sp.edit().putInt("poll_sec", s).apply()
@@ -24,8 +24,9 @@ object Prefs {
         }
 
     /** 探测间隔允许范围（秒） */
-    const val POLL_MIN = 10
+    const val POLL_MIN = 30
     const val POLL_MAX = 3600
+    const val DEFAULT_POLL_SEC = 60
 
     /** 录制中短暂等待（秒） */
     var idleSec: Int
