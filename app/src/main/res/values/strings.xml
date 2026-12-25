@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">直播监听录制</string>
+    <!-- 和 PC 端（星曦向荣直播监听）同名，桌面图标/最近任务都显示这个名字 -->
+    <string name="app_name">星曦向荣直播监听</string>
 </resources>

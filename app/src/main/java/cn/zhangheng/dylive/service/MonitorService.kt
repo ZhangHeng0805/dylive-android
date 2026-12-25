@@ -697,7 +697,7 @@ class MonitorService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "直播监听", NotificationManager.IMPORTANCE_LOW).apply {
+                NotificationChannel(CHANNEL_ID, "星曦向荣直播监听", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "监听与录制状态"
                     setShowBadge(false)
                 }
@@ -720,9 +720,9 @@ class MonitorService : Service() {
     /** 通知标题带上主播昵称，锁屏/下拉一眼知道在录谁 */
     private fun notificationTitle(): String {
         val nick = AppState.nickName.value.trim()
-        if (nick.isBlank()) return "直播监听录制"
+        if (nick.isBlank()) return "星曦向荣直播监听"
         val short = if (nick.length > 12) nick.take(12) + "…" else nick
-        return "直播监听 · $short"
+        return "星曦向荣直播监听 · $short"
     }
 
     private fun buildNotification(text: String): Notification {

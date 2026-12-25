@@ -136,7 +136,7 @@ fun HomeScreen() {
             TopAppBar(
                 title = {
                     Column {
-                        Text("直播监听", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("星曦向荣直播监听", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Text(
                             "抖音直播间 · 纯安卓监听与录制",
                             fontSize = 11.sp,
