@@ -127,6 +127,14 @@ class MonitorService : Service() {
     /** 还在跑的封片任务数，停止时等它归零，避免 200MB 的 flv 半途被 cancel 掉 */
     private val pendingSeals = AtomicInteger(0)
 
+    /** 本场已封片分段的累计录制毫秒（分段/重连的空档不计），接在 segStartAt 前面当底数 */
+    @Volatile
+    private var recAccMs = 0L
+
+    /** 当前这一段开始写流的时刻；和 recAccMs 相加就是本场已录时长 */
+    @Volatile
+    private var segStartAt = 0L
+
     @Volatile
     private var activeCall: Call? = null
 
@@ -261,7 +269,8 @@ class MonitorService : Service() {
             mainJob = scope.launch { monitorLoop() }
             tickerJob = scope.launch {
                 while (running) {
-                    delay(20_000)
+                    // 录制中通知要跟着「已录时长/已写大小」走，1 秒一跳；平时 20 秒刷一次就够
+                    delay(if (AppState.recording.value) 1_000 else 20_000)
                     updateNotification()
                 }
             }
@@ -414,6 +423,9 @@ class MonitorService : Service() {
         AppState.sessionDir.value = dir.absolutePath
         AppState.startAt.value = openedAt
         AppState.bytes.value = 0L
+        recAccMs = 0L
+        segStartAt = 0L
+        AppState.recMs.value = 0L
         AppState.spec.value = StreamSpec()
         AppState.nickName.value = nick
         AppState.title.value = title
@@ -593,6 +605,10 @@ class MonitorService : Service() {
             val call = Http.mediaClient.newCall(req)
             activeCall = call
             var reason = StopReason.NETWORK_ERROR
+            // 本段起算点：本场已录时长 = 之前各段的 recAccMs + 这一段写了多久
+            val recBase = recAccMs
+            val segStart = System.currentTimeMillis()
+            segStartAt = segStart
 
             try {
                 call.execute().use { resp ->
@@ -617,7 +633,7 @@ class MonitorService : Service() {
                             writer.write(buf, n)
                             probe.feed(buf, n)
                             AppState.bytes.value += n.toLong()
-                            // 每秒把「分辨率/帧率/编码/码率」刷到界面；
+                            // 每秒把「已录时长/分辨率/帧率/编码/码率」刷到界面；
                             // 码率口径与 PC 端 FlvStreamRecorder.getBitrate 完全一致：bytes*8/(秒*1024)，单位 kbps
                             val now = System.currentTimeMillis()
                             if (now - lastSpecAt >= 1000) {
@@ -625,6 +641,7 @@ class MonitorService : Service() {
                                 val kbps = (writer.bytes * 8 / (elapsed / 1000.0 * 1024)).toInt()
                                 lastSpecAt = now
                                 AppState.spec.value = probe.snapshot(kbps)
+                                AppState.recMs.value = recBase + (now - segStart).coerceAtLeast(0)
                             }
                             if (writer.bytes >= MAX_SEG_BYTES || writer.elapsedMs >= MAX_SEG_MS) {
                                 reason = StopReason.SEGMENT_FULL
@@ -642,6 +659,9 @@ class MonitorService : Service() {
                 }
             } finally {
                 activeCall = null
+                // 本段收尾：把这段真正写流的时间并进本场，断流重连的空档不计
+                recAccMs = recBase + (System.currentTimeMillis() - segStart).coerceAtLeast(0)
+                AppState.recMs.value = recAccMs
             }
             reason
         }
@@ -826,12 +846,28 @@ class MonitorService : Service() {
         if (custom != null) return custom
         val rid = Prefs.webRid
         return when {
+            // 录制中：已录时长 + 已写大小，口径和 PC 面板「已录制 00:12 ｜ 12.3 MB」一致
             AppState.recording.value ->
-                "录制中 · 已写 ${AppState.bytes.value / 1024 / 1024}MB · ${AppState.quality.value}"
+                "录制中 · ${durText(AppState.recMs.value)} · 已写 ${sizeText(AppState.bytes.value)} · ${AppState.quality.value}"
             AppState.living.value -> "直播中（未录制） · ${AppState.quality.value} · $rid"
             AppState.monitoring.value -> "等待开播 · $rid"
             else -> "已停止"
         }
+    }
+
+    /** 00:00 / 1:02:03 —— 和 PC 面板的录制时长格式一致 */
+    private fun durText(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600
+        val m = total % 3600 / 60
+        val s = total % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    /** 不足 1GB 用 MB（保留一位小数），超过就切 GB，避免通知栏出现「10240MB」 */
+    private fun sizeText(bytes: Long): String {
+        val mb = bytes / 1024.0 / 1024.0
+        return if (mb >= 1024) "%.2f GB".format(mb / 1024.0) else "%.1f MB".format(mb)
     }
 
     /** 通知标题带上主播昵称，锁屏/下拉一眼知道在录谁 */

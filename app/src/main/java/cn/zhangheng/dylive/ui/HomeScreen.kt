@@ -63,7 +63,6 @@ import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.service.MonitorService
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,6 +86,7 @@ fun HomeScreen() {
     val aRouteFailed by AppState.aRouteFailed.collectAsState()
     val monitoring by AppState.monitoring.collectAsState()
     val bytes by AppState.bytes.collectAsState()
+    val recMs by AppState.recMs.collectAsState()
     val quality by AppState.quality.collectAsState()
     val spec by AppState.spec.collectAsState()
     val logs by AppState.logs.collectAsState()
@@ -100,15 +100,7 @@ fun HomeScreen() {
     val avatar by AppState.avatar.collectAsState()
     val curRid by AppState.webRid.collectAsState()
 
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
-
-    // 每秒刷一次 now：用于「已录制 时长」和通知栏那类随时间变化的内容
+    // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -147,7 +139,6 @@ fun HomeScreen() {
                 statusText = statusText,
                 statusColor = statusColor,
                 statusBg = statusBg,
-                now = now,
                 onSettings = { ctx.startActivity(Intent(ctx, SettingsActivity::class.java)) }
             )
         }
@@ -247,8 +238,8 @@ fun HomeScreen() {
                     spec = spec,
                     status = status,
                     bytes = bytes,
+                    recMs = recMs,
                     startAt = startAt,
-                    now = now,
                     sessionDir = sessionDir,
                     coverPath = coverPath,
                     cover = cover,
@@ -374,7 +365,6 @@ private fun PanelHeader(
     statusText: String,
     statusColor: Color,
     statusBg: Color,
-    now: Long,
     onSettings: () -> Unit
 ) {
     Column(
@@ -506,8 +496,8 @@ private fun RoomCard(
     spec: StreamSpec,
     status: String,
     bytes: Long,
+    recMs: Long,
     startAt: Long,
-    now: Long,
     sessionDir: String?,
     coverPath: String?,
     cover: Bitmap?,
@@ -728,8 +718,8 @@ private fun RoomCard(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         when {
-                            recording && startAt > 0 -> buildString {
-                                append("已录制 ${durationText(now - startAt)}")
+                            recording -> buildString {
+                                append("已录制 ${durationText(recMs)}")
                                 append(" ｜ ${"%.1f".format(bytes / 1024.0 / 1024.0)} MB")
                                 if (spec.fps > 0) append(" ｜ ${spec.fps}fps")
                                 if (spec.kbps > 0) append(" ｜ ${spec.kbps} kbps")

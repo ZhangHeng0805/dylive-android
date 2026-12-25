@@ -31,6 +31,12 @@ object AppState {
     /** 本场录像目录（【星曦向荣】直播监听工具/抖音/主播[房间号]/日期） */
     val sessionDir = MutableStateFlow<String?>(null)
     val bytes = MutableStateFlow(0L)
+
+    /**
+     * 本场累计录制时长（毫秒），只统计真正在写流的时间：
+     * 分段封片、断流重连的空档不计入，通知栏和卡片上的「已录制」都用它。
+     */
+    val recMs = MutableStateFlow(0L)
     val quality = MutableStateFlow("-")
 
     /** 录制时实时解析出来的流规格（分辨率/帧率/编码/码率），每秒刷新一次 */
@@ -95,6 +101,7 @@ object AppState {
         spec.value = StreamSpec()
         startAt.value = 0L
         bytes.value = 0L
+        recMs.value = 0L
         sessionDir.value = null
         coverUrl.value = ""
         cover.value = null
