@@ -268,6 +268,9 @@ class MonitorService : Service() {
         setRecordWanted(false)
         AppState.monitoring.value = false
         AppState.recording.value = false
+        // 兜底再清一次：服务被系统回收/异常退出时，卡片也不该挂着上一场的开播信息
+        AppState.clearLiveInfo()
+        AppState.status.value = "空闲"
         quietly { activeCall?.cancel() }
         unwatchNetwork()
         releaseLocks()
@@ -328,6 +331,8 @@ class MonitorService : Service() {
                 AppState.living.value = true
                 AppState.quality.value = Quality.zh(r.streams.first().quality)
                 if (!liveLogged) {
+                    // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的；开录后会被录制开始时间覆盖
+                    AppState.startAt.value = System.currentTimeMillis()
                     AppState.log(
                         "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
                     )
@@ -378,9 +383,9 @@ class MonitorService : Service() {
 
     private suspend fun recordSession(webRid: String, first: ResolveResult?, manualUrl: String?) {
         val openedAt = System.currentTimeMillis()
-        // 兜底开录时拿不到接口里的主播信息，退回界面已经识别到的昵称/标题，别归档成「未知主播」
-        val nick = first?.nickName.orEmpty().ifBlank { AppState.nickName.value }
-        val title = first?.title.orEmpty().ifBlank { AppState.title.value }
+        // 兜底开录时拿不到接口里的主播信息，退回界面已识别的 → 缓存里的，别归档成「未知主播」/无标题
+        val nick = first?.nickName.orEmpty().ifBlank { AppState.nickName.value }.ifBlank { Prefs.cachedNick(webRid) }
+        val title = first?.title.orEmpty().ifBlank { AppState.title.value }.ifBlank { Prefs.cachedTitle(webRid) }
         val dir = Archive.sessionDir(nick, webRid, openedAt)
         dir.mkdirs()
         val base = Archive.baseName(nick, title, openedAt)
@@ -770,6 +775,8 @@ class MonitorService : Service() {
         AppState.living.value = false
         AppState.status.value = "停止中…"
         AppState.log("正在停止：等待当前分段封片")
+        // 点了停止就把上一场的开播信息清掉（开始时间/在线/清晰度/封面），别让卡片看着像还在播
+        AppState.clearLiveInfo()
         // 只打断读流，让录制协程自己把这一段 close 掉并交给封片，不要 cancel 它
         quietly { activeCall?.cancel() }
         tickerJob?.cancel()

@@ -78,4 +78,27 @@ object AppState {
     fun peekStreamUrl(): String? = manualUrl.get()
 
     fun takeStreamUrl(): String? = manualUrl.getAndSet(null)
+
+    /**
+     * 停止监听后清空「开播信息」：开始时间 / 当前在线 / 清晰度 / 标题 / 封面 / 本场目录 / 已录字节。
+     * 只留主播昵称和头像（那是缓存的房间信息，不是这一场的直播状态），
+     * 否则卡片会挂着上一场的数字，看着像还在播。
+     */
+    fun clearLiveInfo() {
+        living.value = false
+        recording.value = false
+        recordWanted.value = false
+        aRouteFailed.value = false
+        title.value = ""
+        online.value = "-"
+        quality.value = "-"
+        spec.value = StreamSpec()
+        startAt.value = 0L
+        bytes.value = 0L
+        sessionDir.value = null
+        coverUrl.value = ""
+        cover.value = null
+        coverPath.value = null
+        manualUrl.set(null)
+    }
 }

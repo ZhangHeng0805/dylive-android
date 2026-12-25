@@ -27,16 +27,17 @@ object RoomCache {
     }
 
     /**
-     * 把缓存的主播名/标题/头像铺到界面上。
+     * 把缓存的主播名 / 头像铺到界面上。
      * 冷启动、开始监听、开始录制时都调一次：先有内容，接口回来后再覆盖成最新的。
      * 用缓存直接覆盖（不是"空才填"），换房间时不会残留上一个主播的名字。
+     *
+     * 标题不铺：标题属于「这一场直播」的信息，停止监听后已经清空，
+     * 冷启动又填回来的话，卡片会显示上一场的直播标题，看着像还在播。
      */
     fun restoreIntoState(rid: String) {
         if (rid.isBlank()) return
         val nick = Prefs.cachedNick(rid)
         if (nick.isNotBlank()) AppState.nickName.value = nick
-        val title = Prefs.cachedTitle(rid)
-        if (title.isNotBlank()) AppState.title.value = title
         avatar(rid)?.let { AppState.avatar.value = it }
     }
 }

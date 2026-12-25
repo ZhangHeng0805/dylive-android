@@ -666,7 +666,7 @@ private fun RoomCard(
                 // 指标：PC 的两行四列（label 上、值下）
                 Row {
                     Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
-                    Metric("当前在线", online.ifBlank { "—" }, Modifier.weight(1f))
+                    Metric("当前在线", if (online.isBlank() || online.trim() == "-") "—" else online, Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(6.dp))
                 Row {
