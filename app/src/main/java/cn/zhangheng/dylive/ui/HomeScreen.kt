@@ -873,9 +873,13 @@ private fun RoomCard(
                         )
                     }
                     Spacer(Modifier.height(3.dp))
-                    // 与 PC 端卡片头一致：一行放「更新于 时间 · 频率 60s」
+                    // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
                     Text(
-                        "更新于 ${refreshTimeText(lastRefreshAt)} · 频率 ${pollSec}s",
+                        if (lastRefreshAt > 0L) {
+                            "更新于 ${refreshTimeText(lastRefreshAt)} · 频率 ${pollSec}s"
+                        } else {
+                            "频率 ${pollSec}s"
+                        },
                         fontSize = 9.sp,
                         color = Panel.Muted,
                         maxLines = 1
