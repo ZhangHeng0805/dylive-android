@@ -310,7 +310,7 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         RowDivider()
                         InfoRow("版本", versionName(ctx), null) { }
                         RowDivider()
-                        InfoRow("包名", ctx.packageName, null) { }
+                        InfoRow("作者邮箱", "星曦向荣 zhangheng_0805@163.com", null) { }
                         RowDivider()
                         InfoRow("当前房间", Prefs.webRid.ifBlank { "未添加" }, null) { }
                     }
