@@ -822,14 +822,12 @@ private fun RoomCard(
                         }
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                // 头像跟昵称顶对齐；状态胶囊和刷新按钮保持在右侧垂直居中，和 PC 卡片头一致
+                // 头像与昵称块整体垂直居中；状态胶囊和刷新按钮在右侧同行居中
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val avatarBmp = remember(avatar) { avatar?.asImageBitmap() }
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Top)
-                        .padding(top = 1.dp)
                         .size(38.dp)
                         .clip(CircleShape)
                         .background(if (living) Color(0xFFE3F5E8) else Panel.SoftGray),
