@@ -17,6 +17,14 @@ import java.nio.ByteBuffer
 object Sealer {
 
     fun seal(src: File, dst: File): Boolean {
+        // 先走自己的 flv 解析：Android 17 已经没有能打开 flv 的系统 extractor 了
+        val err = FlvSealer.seal(src, dst)
+        if (err == null) return true
+        cn.zhangheng.dylive.core.AppState.log("自解析封片失败（$err），改用系统解封装再试")
+        return sealByExtractor(src, dst)
+    }
+
+    private fun sealByExtractor(src: File, dst: File): Boolean {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         try {
@@ -64,6 +72,11 @@ object Sealer {
             return true
         } catch (t: Throwable) {
             quietly { if (dst.exists()) dst.delete() }
+            // 失败原因一定要落日志：Android 17 上 MediaExtractor/MediaMuxer 比旧版严格，
+            // 只写「封片失败」根本查不出是 flv 截断还是 addTrack 缺 csd
+            cn.zhangheng.dylive.core.AppState.log(
+                "封片异常 ${src.name}: ${t.javaClass.simpleName}: ${t.message}"
+            )
             return false
         } finally {
             quietly { muxer?.release() }
