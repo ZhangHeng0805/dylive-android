@@ -290,6 +290,7 @@ class MonitorService : Service() {
             else "未开启「所有文件访问」，录像先存 ${Archive.root().absolutePath}"
         )
         restoreRoomInfo(webRid)
+        updateNotification()
 
         var failCount = 0
         var liveLogged = false
@@ -319,6 +320,7 @@ class MonitorService : Service() {
                 if (r.nickName.isNotBlank()) {
                     // 昵称/标题拿到就记下来，下次开监听/开录制先显示缓存，不用干等接口
                     Prefs.saveRoomInfo(webRid, r.nickName, r.title)
+                    updateNotification()
                 }
                 if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
                 AppState.living.value = true
@@ -686,13 +688,22 @@ class MonitorService : Service() {
 
     private fun contentText(custom: String?): String {
         if (custom != null) return custom
+        val rid = Prefs.webRid
         return when {
             AppState.recording.value ->
                 "录制中 · 已写 ${AppState.bytes.value / 1024 / 1024}MB · ${AppState.quality.value}"
-            AppState.living.value -> "直播中（未录制） · ${AppState.quality.value}"
-            AppState.monitoring.value -> "等待开播 · ${Prefs.webRid}"
+            AppState.living.value -> "直播中（未录制） · ${AppState.quality.value} · $rid"
+            AppState.monitoring.value -> "等待开播 · $rid"
             else -> "已停止"
         }
+    }
+
+    /** 通知标题带上主播昵称，锁屏/下拉一眼知道在录谁 */
+    private fun notificationTitle(): String {
+        val nick = AppState.nickName.value.trim()
+        if (nick.isBlank()) return "直播监听录制"
+        val short = if (nick.length > 12) nick.take(12) + "…" else nick
+        return "直播监听 · $short"
     }
 
     private fun buildNotification(text: String): Notification {
@@ -710,7 +721,7 @@ class MonitorService : Service() {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("直播监听录制")
+            .setContentTitle(notificationTitle())
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
