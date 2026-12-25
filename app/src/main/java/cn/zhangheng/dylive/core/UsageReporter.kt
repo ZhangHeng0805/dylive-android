@@ -239,7 +239,7 @@ object UsageReporter {
             .put("bsv", versionName())
             .put("ul", Locale.getDefault().toString())
             .put("sr", "${dm.widthPixels}x${dm.heightPixels}")
-            .put("br", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+            .put("br", deviceName())
             .put("app", "android")
             .put("r", System.currentTimeMillis())
         val root = JSONObject().put("client", c)
@@ -389,6 +389,29 @@ object UsageReporter {
 
     /** 把可能带中文的机型字段滤成 ASCII，免得 header 再次被拒 */
     private fun ascii(s: String?): String = (s ?: "").filter { it.code in 0x20..0x7E }.trim()
+
+    /**
+     * 机型名：优先读系统的商品名（小米/HyperOS 上 `ro.product.marketname` 就是「Redmi K70 Ultra」这种
+     * 人话名字，而 `Build.MODEL` 只有「2407FRK8EC」这种内部代号），读不到再退回「厂商 + 型号」。
+     */
+    private fun deviceName(): String {
+        val market = prop("ro.product.marketname").ifBlank { prop("ro.product.odm.marketname") }
+        if (market.isNotBlank()) return market
+        val maker = ascii(Build.MANUFACTURER)
+        val model = ascii(Build.MODEL)
+        return when {
+            model.isBlank() -> maker
+            maker.isBlank() -> model
+            model.equals(maker, ignoreCase = true) -> model
+            else -> "$maker $model"
+        }
+    }
+
+    /** 读系统属性：`android.os.SystemProperties` 是隐藏 API，读不到就当空，别让上报挂掉 */
+    private fun prop(key: String): String = runCatching {
+        val m = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+        (m.invoke(null, key) as? String).orEmpty().trim()
+    }.getOrDefault("")
 
     private const val TAG = "DyLive"
 

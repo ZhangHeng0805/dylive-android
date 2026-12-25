@@ -102,8 +102,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var statOn by remember { mutableStateOf(Prefs.statEnabled) }
     var statBase by remember { mutableStateOf(UsageReporter.base()) }
     var statLast by remember { mutableStateOf(Prefs.statLastResult) }
-    // 这一组默认藏起来，像开发者选项一样连点 5 次版本号才显示（显示过就一直留着）
-    var statShown by remember { mutableStateOf(Prefs.statUiVisible) }
+    // 这一组默认藏起来，像开发者选项一样连点 5 次版本号才显示；只对本次进设置有效，退出后自动收起
+    var statShown by remember { mutableStateOf(false) }
     var verTaps by remember { mutableIntStateOf(0) }
     var verTapAt by remember { mutableStateOf(0L) }
     var statTip by remember { mutableStateOf<String?>(null) }
@@ -417,8 +417,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
                                         statTip = "使用统计设置已经显示了，就在「关于」上方。"
                                     } else {
                                         statShown = true
-                                        Prefs.statUiVisible = true
-                                        statTip = "已显示使用统计设置，往后滑到「关于」上方就能看到。"
+                                        statTip = "已显示使用统计设置，往后滑到「关于」上方就能看到。" +
+                                            "退出设置页后会自动收起，下次要看再点 5 次。"
                                     }
                                 }
                                 verTaps >= 3 -> Toast.makeText(
