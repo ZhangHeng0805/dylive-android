@@ -310,7 +310,9 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         RowDivider()
                         InfoRow("版本", versionName(ctx), null) { }
                         RowDivider()
-                        InfoRow("作者邮箱", "星曦向荣 zhangheng_0805@163.com", null) { }
+                        InfoRow("作者邮箱", "星曦向荣 zhangheng_0805@163.com", null, Panel.Primary) {
+                            mailTo(ctx, "zhangheng_0805@163.com")
+                        }
                         RowDivider()
                         InfoRow("当前房间", Prefs.webRid.ifBlank { "未添加" }, null) { }
                     }
@@ -435,6 +437,7 @@ private fun InfoRow(
     title: String,
     value: String,
     badge: Pair<String, Color>?,
+    valueColor: Color = Panel.Muted,
     onClick: () -> Unit
 ) {
     Row(
@@ -449,7 +452,7 @@ private fun InfoRow(
         Text(
             value,
             fontSize = 10.sp,
-            color = Panel.Muted,
+            color = valueColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -458,6 +461,16 @@ private fun InfoRow(
             Spacer(Modifier.width(8.dp))
             Tag(badge.first, badge.second, if (badge.second == Panel.Ok) Panel.SoftOk else Panel.SoftWarn, 9)
         }
+    }
+}
+
+/** 唤起系统邮件应用写新邮件；没有邮件应用时退化成提示 */
+private fun mailTo(ctx: Context, address: String) {
+    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$address"))
+    try {
+        ctx.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(ctx, "没找到可用的邮件应用，请手动发到 $address", Toast.LENGTH_LONG).show()
     }
 }
 
