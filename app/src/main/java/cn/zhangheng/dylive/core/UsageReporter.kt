@@ -10,6 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,6 +53,12 @@ object UsageReporter {
 
     /** PC 端埋点接口路径，前面拼 config.json 里的 redirectUrl */
     private const val API_PATH = "/client-info"
+
+    /** IP 归属地查询（和网页 `client-info.js` 同一个接口），必须带 config.json 里的 ticket */
+    private const val IP_URL = "https://my.ip.cn/json/"
+
+    /** 归属地缓存 10 分钟，和网页埋点同口径：切网换出口后最多晚 10 分钟纠正 */
+    private const val IP_TTL = 10 * 60 * 1000L
 
     /** 本地待发队列上限：再多也没意义，久了只会攒一堆过期事件 */
     private const val MAX_QUEUE = 30
@@ -244,12 +251,16 @@ object UsageReporter {
             CONFIG_SOURCES.indices.forEach { if (it != last) add(it) }
         }
         for (idx in order) {
-            val redirect = fetchConfig(CONFIG_SOURCES[idx]) ?: continue
-            val base = redirect.trim().trimEnd('/')
+            val cfg = fetchConfig(CONFIG_SOURCES[idx]) ?: continue
+            val base = cfg.optString("redirectUrl").trim().trimEnd('/')
             if (base.startsWith("https://") || base.startsWith("http://")) {
                 Prefs.statBase = base
                 Prefs.statBaseAt = System.currentTimeMillis()
                 Prefs.statSrc = idx
+                // 顺手把查归属地要用的 ticket 一起存下来，省一次请求
+                cfg.optJSONObject("ip")?.optString("ticket")?.takeIf { it.isNotBlank() }?.let {
+                    Prefs.statTicket = it
+                }
                 Log.i(TAG, "接口地址（源 $idx）：$base$API_PATH")
                 return
             }
@@ -257,11 +268,11 @@ object UsageReporter {
         Log.i(TAG, "所有配置源都失败，沿用缓存：${Prefs.statBase.ifBlank { "无" }}")
     }
 
-    /** 拉一个配置源，返回 redirectUrl；连不上/内容不对都回 null，交给下一个源 */
-    private fun fetchConfig(url: String): String? = runCatching {
+    /** 拉一个配置源，解析成 JSON；连不上/内容不对都回 null，交给下一个源 */
+    private fun fetchConfig(url: String): JSONObject? = runCatching {
         val req = Request.Builder().url(url).header("User-Agent", ua()).build()
         client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) null else JSONObject(r.body?.string().orEmpty()).optString("redirectUrl")
+            if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()) else null
         }
     }.getOrElse {
         Log.i(TAG, "配置源失败：${url.substringAfter("://").substringBefore("/")}（${it.message}）")
@@ -292,7 +303,61 @@ object UsageReporter {
             .put("br", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
             .put("app", "android")
             .put("r", System.currentTimeMillis())
-        return JSONObject().put("client", c).toString()
+        val root = JSONObject().put("client", c)
+        // IP 归属地单独放一个 ip 对象，PC 端把 country/province/city/district 拼成 geo、isp 单列；
+        // 查不到就不带，这条记录照样入库，只是地区为空
+        ipBlock()?.let { root.put("ip", it) }
+        return root.toString()
+    }
+
+    /**
+     * 公网 IP + 归属地，字段名与网页 `client-info.js` 完全一致（ip/country/province/city/district/isp）。
+     *
+     * 网页是 `fetch('https://my.ip.cn/json/?ticket=…')`，ticket 来自 `window.xxxr.ip.ticket`，
+     * 也就是 config.json 里的 `ip.ticket` —— 不带 ticket 只会回 `auth error`。
+     * 结果按 10 分钟缓存（与网页同口径），切网换出口后最多晚 10 分钟纠正。
+     */
+    private fun ipBlock(): JSONObject? {
+        val now = System.currentTimeMillis()
+        val cached = Prefs.statIp
+        val cachedObj = if (cached.isNotBlank() && now - Prefs.statIpAt < IP_TTL) {
+            runCatching { JSONObject(cached) }.getOrNull()
+        } else {
+            null
+        }
+        if (cachedObj != null) return cachedObj
+
+        if (Prefs.statTicket.isBlank()) ensureTicket()
+        val ticket = Prefs.statTicket
+        if (ticket.isBlank()) return null
+
+        val data = runCatching {
+            val url = IP_URL + "?ticket=" + URLEncoder.encode(ticket, "UTF-8")
+            val req = Request.Builder().url(url).header("User-Agent", ua()).build()
+            client.newCall(req).execute().use { r ->
+                if (r.isSuccessful) JSONObject(r.body?.string().orEmpty()).optJSONObject("data") else null
+            }
+        }.getOrElse {
+            Log.i(TAG, "查 IP 归属地失败：${it.message}")
+            null
+        } ?: return null
+
+        Prefs.statIp = data.toString()
+        Prefs.statIpAt = now
+        return data
+    }
+
+    /** 手填了接口地址时不会走 config.json，这里单独补一次，只为拿 ticket */
+    private fun ensureTicket() {
+        if (Prefs.statTicket.isNotBlank()) return
+        for (src in CONFIG_SOURCES) {
+            val cfg = fetchConfig(src) ?: continue
+            val t = cfg.optJSONObject("ip")?.optString("ticket").orEmpty()
+            if (t.isNotBlank()) {
+                Prefs.statTicket = t
+                return
+            }
+        }
     }
 
     /** 逐条补发：成功一条删一条，遇到失败就停，剩下的留到下次 */

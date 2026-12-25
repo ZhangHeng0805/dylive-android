@@ -188,6 +188,24 @@ object Prefs {
         get() = sp.getInt("stat_src", -1)
         set(v) = sp.edit().putInt("stat_src", v).apply()
 
+    /**
+     * 查 IP 归属地要用的 ticket，和网页埋点同源：config.json 里的 `ip.ticket`。
+     * 不带 ticket 请求 my.ip.cn 只会得到 "auth error"。
+     */
+    var statTicket: String
+        get() = sp.getString("stat_ticket", "") ?: ""
+        set(v) = sp.edit().putString("stat_ticket", v).apply()
+
+    /** 缓存的归属地 JSON（ip/country/province/city/district/isp），10 分钟内复用，和网页一个口径 */
+    var statIp: String
+        get() = sp.getString("stat_ip", "") ?: ""
+        set(v) = sp.edit().putString("stat_ip", v).apply()
+
+    /** 上次查归属地的时间 */
+    var statIpAt: Long
+        get() = sp.getLong("stat_ip_at", 0L)
+        set(v) = sp.edit().putLong("stat_ip_at", v).apply()
+
     /** 上次拿到接口地址的时间，超过 6 小时重新拉 config.json */
     var statBaseAt: Long
         get() = sp.getLong("stat_base_at", 0L)

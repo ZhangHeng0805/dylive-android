@@ -218,6 +218,8 @@ PC 端挂在 cpolar 隧道后面，域名重启就换，所以只认 GitHub Page
 | `br`   | 厂商 + 机型                  |
 | `app`  | `android`，报表里用来和网页访问区分 |
 
+**IP 归属地**：和网页 `client-info.js` 一样，请求体里另外带一个 `ip` 对象（`ip / country / province / city / district / isp`），PC 端会把它拼成报表里的「地区」和「ISP」两列。查询走 `https://my.ip.cn/json/?ticket=…`，**ticket 就是 `config.json` 里的 `ip.ticket`**（不带 ticket 只会回 `auth error`），结果按 10 分钟缓存、与网页同口径；查不到就不带这个对象，记录照样入库，只是地区为空。
+
 **事件**
 
 | 事件            | 触发点              | 说明                    |
@@ -233,7 +235,7 @@ PC 端挂在 cpolar 隧道后面，域名重启就换，所以只认 GitHub Page
 
 **踩过的坑**：`User-Agent` 只能是 ASCII。最初写成 `直播监听工具-Android/1.0.0`，OkHttp 直接抛 `Unexpected char 0x76f4 at 0 in User-Agent value`，连 `config.json` 都拉不下来——中文显示名只放在请求体的 `bs` 里。
 
-关掉「发送使用统计」后，整条链路（拉配置 + 上报）都不再发请求。
+关掉「发送使用统计」后，整条链路（拉配置 + 查归属地 + 上报）都不再发请求。
 
 ---
 
