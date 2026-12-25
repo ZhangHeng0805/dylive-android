@@ -1,0 +1,481 @@
+package cn.zhangheng.dylive.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.wifi.WifiManager
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import cn.zhangheng.dylive.MainActivity
+import cn.zhangheng.dylive.core.AppState
+import cn.zhangheng.dylive.core.Http
+import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.quietly
+import cn.zhangheng.dylive.record.Sealer
+import cn.zhangheng.dylive.record.SegmentWriter
+import cn.zhangheng.dylive.record.StopReason
+import cn.zhangheng.dylive.resolve.DouyinResolver
+import cn.zhangheng.dylive.resolve.ResolveResult
+import cn.zhangheng.dylive.resolve.StreamOption
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Request
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 常驻监听 + 录制服务。
+ *
+ * 前台服务类型用 specialUse：自用侧载不走商店审核，可以避开 dataSync 的
+ * "24 小时内累计 6 小时"限制，否则连录两场 4 小时直播就会被系统掐掉。
+ */
+class MonitorService : Service() {
+
+    companion object {
+        private const val CHANNEL_ID = "monitor"
+        private const val NOTIF_ID = 1001
+        private const val ACTION_START = "cn.zhangheng.dylive.action.START"
+        private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
+
+        private const val MAX_SEG_BYTES = 500L * 1024 * 1024
+        private const val MAX_SEG_MS = 10L * 60 * 1000
+        private const val MAX_RETRY = 10
+        private const val BUF_SIZE = 256 * 1024
+
+        fun start(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+
+        fun stop(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_STOP)
+            quietly { ctx.startService(intent) }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var mainJob: Job? = null
+    private var tickerJob: Job? = null
+
+    @Volatile
+    private var running = false
+
+    @Volatile
+    private var activeCall: Call? = null
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    /** 网络可用次数：变一次说明网络刚恢复，等待中的轮询/退避立刻重试，不必干等 120s */
+    private val netEpoch = AtomicLong(0)
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        watchNetwork()
+    }
+
+    private fun watchNetwork() {
+        quietly {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    netEpoch.incrementAndGet()
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCallback = cb
+        }
+    }
+
+    private fun unwatchNetwork() {
+        quietly {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            netCallback?.let { cm.unregisterNetworkCallback(it) }
+        }
+        netCallback = null
+    }
+
+    /** 等待 ms，期间网络恢复就提前返回（5s 粒度轮询标记，够用且不引额外协程通道） */
+    private suspend fun sleepOrNetwork(ms: Long) {
+        val deadline = System.currentTimeMillis() + ms
+        while (running) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) return
+            val mark = netEpoch.get()
+            delay(minOf(left, 5_000L))
+            if (netEpoch.get() != mark) {
+                AppState.log("检测到网络恢复，立即重试")
+                return
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            shutdown()
+            return START_NOT_STICKY
+        }
+
+        startForeground(NOTIF_ID, buildNotification("启动中…"))
+
+        if (!running) {
+            running = true
+            acquireLocks()
+            AppState.status.value = "启动中"
+            sealLeftovers()
+            mainJob = scope.launch { monitorLoop() }
+            tickerJob = scope.launch {
+                while (running) {
+                    delay(20_000)
+                    updateNotification()
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        quietly { activeCall?.cancel() }
+        unwatchNetwork()
+        releaseLocks()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------- 主循环
+
+    private suspend fun monitorLoop() {
+        val webRid = Prefs.webRid
+        if (webRid.isBlank()) {
+            AppState.log("房间号为空，无法监听")
+            shutdown()
+            return
+        }
+        AppState.log("开始监听 $webRid，探测间隔 ${Prefs.pollSec}s")
+
+        var failCount = 0
+        while (running) {
+            // 兜底页抓到的地址优先用
+            val manual = AppState.takeStreamUrl()
+            if (manual != null) {
+                AppState.log("使用兜底地址开录")
+                recordSession(webRid, null, manual)
+                continue
+            }
+
+            val r = DouyinResolver.resolve(webRid)
+            if (r.living && r.streams.isNotEmpty()) {
+                failCount = 0
+                AppState.living.value = true
+                AppState.quality.value = r.streams.first().quality
+                AppState.status.value = "录制中"
+                AppState.log(
+                    "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ 在线 ${r.userCount}"
+                )
+                recordSession(webRid, r, null)
+                AppState.living.value = false
+                AppState.quality.value = "-"
+                AppState.status.value = "等待开播"
+                AppState.log("本场结束，继续监听")
+                sleepOrNetwork(Prefs.idleDelay())
+            } else {
+                failCount++
+                AppState.living.value = false
+                AppState.status.value = "等待开播"
+                val why = r.error ?: "未知原因"
+                if (failCount == 1 || failCount % 10 == 0) {
+                    AppState.log("未开播：$why")
+                }
+                updateNotification(why)
+                sleepOrNetwork(Prefs.pollDelay())
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 录制
+
+    private suspend fun recordSession(webRid: String, first: ResolveResult?, manualUrl: String?) {
+        val dir = File(File(Prefs.recordRoot(), "records/$webRid"), stamp())
+        dir.mkdirs()
+        AppState.sessionDir.value = dir.absolutePath
+        AppState.bytes.value = 0L
+
+        var current: StreamOption? = when {
+            manualUrl != null -> StreamOption("manual", manualUrl, false)
+            else -> first?.streams?.firstOrNull()
+        }
+        if (current == null) {
+            AppState.log("没有可用地址，放弃本场")
+            AppState.sessionDir.value = null
+            return
+        }
+
+        var seg = 0
+        var fails = 0
+
+        while (running) {
+            val opt = current ?: break
+            seg++
+            val file = File(dir, "seg_%03d.flv".format(seg))
+            AppState.status.value = "录制中（第 $seg 段）"
+            AppState.log("开始第 $seg 段：${opt.quality}")
+
+            val reason = streamToFile(opt, file)
+            val sizeMb = file.length() / 1024 / 1024
+            AppState.log("第 $seg 段结束：$reason，${sizeMb}MB")
+
+            if (file.length() > 200_000) sealAsync(file) else file.delete()
+
+            if (reason == StopReason.STOPPED) break
+            if (reason == StopReason.SEGMENT_FULL) {
+                fails = 0
+                continue
+            }
+
+            // 断流：必须重新取地址，旧地址的 token 可能已失效
+            fails++
+            if (fails > MAX_RETRY) {
+                AppState.log("连续重连 $MAX_RETRY 次失败，结束本场")
+                break
+            }
+            val waitMs = minOf(30_000L, 3_000L * fails)
+            AppState.log("${waitMs / 1000}s 后重新取地址重连")
+
+            val retryManual = AppState.takeStreamUrl()
+            if (retryManual != null) {
+                current = StreamOption("manual", retryManual, false)
+                delay(waitMs)
+                continue
+            }
+
+            sleepOrNetwork(waitMs)
+            val r = DouyinResolver.resolve(webRid)
+            if (r.living && r.streams.isNotEmpty()) {
+                current = r.streams.first()
+                AppState.quality.value = current.quality
+            } else if (r.retryable) {
+                // 网络/接口抖动不等于下播，保留旧地址继续按退避重连
+                AppState.log("取地址失败（$fails/$MAX_RETRY）：${r.error}")
+            } else {
+                AppState.log("已下播，结束本场（${r.error ?: "未开播"}）")
+                break
+            }
+        }
+
+        AppState.sessionDir.value = null
+        AppState.bytes.value = 0L
+    }
+
+    private suspend fun streamToFile(opt: StreamOption, file: File): StopReason =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url(opt.url)
+                .header("User-Agent", DouyinResolver.UA)
+                .header("Referer", DouyinResolver.REFERER)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .get()
+                .build()
+
+            val call = Http.mediaClient.newCall(req)
+            activeCall = call
+            var reason = StopReason.NETWORK_ERROR
+
+            try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        AppState.log("拉流失败：HTTP ${resp.code}")
+                        return@use
+                    }
+                    val input = resp.body?.byteStream() ?: return@use
+
+                    SegmentWriter(file).use { writer ->
+                        val buf = ByteArray(BUF_SIZE)
+                        while (running) {
+                            val n = try {
+                                input.read(buf)
+                            } catch (e: Exception) {
+                                AppState.log("读流中断：${e.javaClass.simpleName}")
+                                -1
+                            }
+                            if (n <= 0) break
+                            writer.write(buf, n)
+                            AppState.bytes.value += n.toLong()
+                            if (writer.bytes >= MAX_SEG_BYTES || writer.elapsedMs >= MAX_SEG_MS) {
+                                reason = StopReason.SEGMENT_FULL
+                                break
+                            }
+                        }
+                        if (!running) reason = StopReason.STOPPED
+                    }
+                }
+            } catch (e: Exception) {
+                if (running) {
+                    AppState.log("拉流异常：${e.message}")
+                } else {
+                    reason = StopReason.STOPPED
+                }
+            } finally {
+                activeCall = null
+            }
+            reason
+        }
+
+    /** 上次被系统杀掉/装包打断时，分段只剩 .flv 没封片，这里开机补一次 */
+    private fun sealLeftovers() {
+        scope.launch(Dispatchers.IO) {
+            val root = File(Prefs.recordRoot(), "records")
+            if (!root.exists()) return@launch
+            val olds = root.walkTopDown()
+                .filter { it.isFile && it.extension == "flv" }
+                .toList()
+            var sealed = 0
+            for (f in olds) {
+                if (f.length() < 200_000) {
+                    quietly { f.delete() }
+                    continue
+                }
+                val mp4 = File(f.parentFile, f.nameWithoutExtension + ".mp4")
+                if (mp4.exists()) continue
+                if (Sealer.seal(f, mp4)) {
+                    sealed++
+                    quietly { f.delete() }
+                }
+            }
+            if (sealed > 0) AppState.log("补封上次残留片段 $sealed 个")
+        }
+    }
+
+    private fun sealAsync(flv: File) {
+        scope.launch(Dispatchers.IO) {
+            val mp4 = File(flv.parentFile, flv.nameWithoutExtension + ".mp4")
+            val ok = Sealer.seal(flv, mp4)
+            if (ok) {
+                AppState.log("已封片 ${mp4.name}（${mp4.length() / 1024 / 1024}MB）")
+                quietly { flv.delete() }
+            } else {
+                AppState.log("封片失败，保留 ${flv.name}")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 锁
+
+    @Suppress("DEPRECATION") // WIFI_MODE_FULL_HIGH_PERF 在新系统等价于 FULL，但旧机仍需它
+    private fun acquireLocks() {
+        quietly {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dylive:record").apply {
+                setReferenceCounted(false)
+                acquire(12 * 60 * 60 * 1000L)
+            }
+        }
+        quietly {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "dylive:wifi").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        quietly { wakeLock?.takeIf { it.isHeld }?.release() }
+        quietly { wifiLock?.takeIf { it.isHeld }?.release() }
+        wakeLock = null
+        wifiLock = null
+    }
+
+    // ---------------------------------------------------------------- 通知
+
+    private fun createChannel() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "直播监听", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "监听与录制状态"
+                    setShowBadge(false)
+                }
+            )
+        }
+    }
+
+    private fun contentText(custom: String?): String {
+        if (custom != null) return custom
+        return if (AppState.living.value) {
+            "录制中 · 已写 ${AppState.bytes.value / 1024 / 1024}MB · ${AppState.quality.value}"
+        } else {
+            "等待开播 · ${Prefs.webRid}"
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 1, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stop = PendingIntent.getService(
+            this, 2, Intent(this, MonitorService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("直播监听录制")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setContentIntent(open)
+            .addAction(0, "停止", stop)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun updateNotification(custom: String? = null) {
+        quietly {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification(contentText(custom)))
+        }
+    }
+
+    // ---------------------------------------------------------------- 收尾
+
+    private fun shutdown() {
+        running = false
+        quietly { activeCall?.cancel() }
+        mainJob?.cancel()
+        tickerJob?.cancel()
+        releaseLocks()
+        AppState.status.value = "已停止"
+        AppState.living.value = false
+        AppState.log("已停止监听")
+        quietly { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
+    }
+
+    private fun stamp(): String =
+        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.CHINA).format(Date())
+}

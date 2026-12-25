@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        抖音 flv 拉流地址是明文 http（pull-f3.douyinliving.com、pull-flv-f11.douyinliving.com 等），
+        targetSdk 28+ 默认禁止明文，这里整体放行；解析用的接口本身仍走 https。
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
