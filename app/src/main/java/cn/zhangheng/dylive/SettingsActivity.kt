@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -95,7 +98,11 @@ private fun SettingsScreen(onExit: () -> Unit) {
     Scaffold(
         containerColor = Panel.Bg,
         topBar = {
-            Column(Modifier.background(Color.White)) {
+            Column(
+                Modifier
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .background(Color.White)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

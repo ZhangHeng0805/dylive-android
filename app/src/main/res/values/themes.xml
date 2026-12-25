@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 浅色面板：状态栏/导航栏透明，让页头白底一直铺到屏幕边。
+         Android 15+（targetSdk 35+）强制 edge-to-edge，各页顶栏自己留 statusBars 间距；
+         图标走深色（windowLightStatusBar），否则白底上看不见时间/电量。 -->
     <style name="Theme.DyLive" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
-        <item name="android:statusBarColor">#FF1B1B1F</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>

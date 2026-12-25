@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -597,6 +601,8 @@ private fun PanelHeader(
     Column(
         Modifier
             .fillMaxWidth()
+            // Android 15+ 强制 edge-to-edge：白底铺到状态栏下面，内容自己让出状态栏高度
+            .windowInsetsPadding(WindowInsets.statusBars)
             .background(Color.White)
     ) {
         Row(
@@ -648,7 +654,12 @@ private fun PanelHeader(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "实时监控抖音直播状态与录制信息 · 每 $pollSec 秒刷新",
+                    // 窄屏（手机竖持）放不下「· 每 N 秒刷新」，那句在卡片上已经有了
+                    if (LocalConfiguration.current.screenWidthDp < 420) {
+                        "实时监控抖音直播状态与录制信息"
+                    } else {
+                        "实时监控抖音直播状态与录制信息 · 每 $pollSec 秒刷新"
+                    },
                     fontSize = 9.sp,
                     color = Panel.Muted,
                     maxLines = 1,

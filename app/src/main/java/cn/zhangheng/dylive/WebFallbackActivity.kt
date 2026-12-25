@@ -15,6 +15,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
@@ -47,6 +49,13 @@ class WebFallbackActivity : ComponentActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#111827"))
+        }
+
+        // Android 15+ 强制 edge-to-edge：自己让出状态栏和手势条，别让顶部按钮钻进状态栏
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(0, bars.top, 0, bars.bottom)
+            insets
         }
 
         val bar = LinearLayout(this).apply {
