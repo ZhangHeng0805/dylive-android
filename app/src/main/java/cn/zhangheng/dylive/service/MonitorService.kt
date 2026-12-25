@@ -316,6 +316,8 @@ class MonitorService : Service() {
         AppState.log("开始监听 $rid，探测间隔 ${Prefs.pollSec}s")
         AppState.webRid.value = rid
         AppState.monitoring.value = true
+        // 记进「最近监听」，方便下次一键切回来（昵称拿到后还会再刷一次）
+        Prefs.pushRecent(rid)
         AppState.log(
             if (Archive.hasAllFiles()) "归档目录：${Archive.root().absolutePath}"
             else "未开启「所有文件访问」，录像先存 ${Archive.root().absolutePath}"
@@ -340,6 +342,7 @@ class MonitorService : Service() {
                 AppState.webRid.value = rid
                 AppState.clearLiveInfo()
                 restoreRoomInfo(rid)
+                Prefs.pushRecent(rid)
                 wasLiving = false
                 liveLogged = false
                 failCount = 0
@@ -370,6 +373,10 @@ class MonitorService : Service() {
                 if (r.nickName.isNotBlank()) {
                     // 昵称/标题拿到就记下来，下次开监听/开录制先显示缓存，不用干等接口
                     Prefs.saveRoomInfo(rid, r.nickName, r.title)
+                    // 顺手把「最近监听」里的主播名补上（此前可能只记了房间号）
+                    if (Prefs.recentRooms().firstOrNull { it.rid == rid }?.nick != r.nickName) {
+                        Prefs.pushRecent(rid, r.nickName)
+                    }
                     updateNotification()
                 }
                 AppState.online.value = r.userCount.ifBlank { "-" }

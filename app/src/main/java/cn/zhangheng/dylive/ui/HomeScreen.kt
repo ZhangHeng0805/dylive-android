@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -380,6 +382,7 @@ fun HomeScreen() {
         val from = AppState.nickName.value.ifBlank { prev }
         rid = id
         Prefs.webRid = id
+        Prefs.pushRecent(id, Prefs.cachedNick(id))
         when {
             prev.isBlank() -> AppState.log("新增监听：$id")
             prev == id -> AppState.log("监听直播间未变：$id")
@@ -392,6 +395,8 @@ fun HomeScreen() {
     }
 
     if (showAdd) {
+        // 对话框每次打开都重新读一次最近监听（块退出后 remember 会重建）
+        val recents = remember { Prefs.recentRooms() }
         // 本版只监听一个直播间：已有房间时「新增」其实是替换，必须在对话框里讲清楚
         val hasRoom = Prefs.webRid.isNotBlank() || rid.isNotBlank()
         val curLabel = nick.ifBlank { Prefs.webRid }.ifBlank { rid }.ifBlank { "当前直播间" }
@@ -452,6 +457,61 @@ fun HomeScreen() {
                     if (parseError.isNotBlank() && !parsing) {
                         Spacer(Modifier.height(8.dp))
                         Text(parseError, fontSize = 10.sp, color = Panel.Danger)
+                    }
+                    // 最近监听过的主播：点一条直接填进输入框，省得重新找链接
+                    if (recents.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "最近监听",
+                                fontSize = 11.sp,
+                                color = Panel.Text,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("点一条直接填入", fontSize = 9.sp, color = Panel.Muted)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 150.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            recents.forEachIndexed { idx, r ->
+                                val isCur = r.rid == Prefs.webRid
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            draftInput = r.rid
+                                            parseError = ""
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        r.nick.ifBlank { "未识别主播" },
+                                        fontSize = 11.sp,
+                                        color = Panel.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (isCur) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("当前", fontSize = 9.sp, color = Panel.Ok)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(r.rid, fontSize = 10.sp, color = Panel.Muted)
+                                }
+                                if (idx != recents.lastIndex) {
+                                    HorizontalDivider(color = Panel.Line, thickness = 1.dp)
+                                }
+                            }
+                        }
                     }
                 }
             },

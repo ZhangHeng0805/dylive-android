@@ -2,6 +2,8 @@ package cn.zhangheng.dylive.core
 
 import android.content.Context
 import cn.zhangheng.dylive.App
+import org.json.JSONArray
+import org.json.JSONObject
 
 object Prefs {
 
@@ -90,5 +92,50 @@ object Prefs {
             .putString("nick_$rid", nick)
             .putString("title_$rid", title)
             .apply()
+    }
+
+    // ------------------------------------------------------------ 最近监听记录
+    // 单房间模型下换台频繁，留一份最近监听过的主播，点一下就能填回去
+
+    /** 一条最近监听记录：房间号 + 主播名（可能还没识别出来）+ 最后监听时间 */
+    data class RecentRoom(val rid: String, val nick: String, val at: Long)
+
+    /** 最近监听最多留几条 */
+    const val RECENT_MAX = 10
+
+    fun recentRooms(): List<RecentRoom> {
+        val raw = sp.getString("recent_rooms", "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val rid = o.optString("rid")
+                if (rid.isBlank()) null
+                else RecentRoom(rid, o.optString("nick"), o.optLong("at"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * 记一次监听：同一个房间挪到最前并刷新昵称/时间，超过 [RECENT_MAX] 条的丢掉最旧的。
+     * [nick] 传空表示暂时不知道主播名，沿用上次记下的名字。
+     */
+    fun pushRecent(rid: String, nick: String = "") {
+        val id = rid.trim()
+        if (id.isBlank()) return
+        val list = recentRooms().toMutableList()
+        val old = list.firstOrNull { it.rid == id }
+        list.removeAll { it.rid == id }
+        list.add(0, RecentRoom(id, nick.ifBlank { old?.nick.orEmpty() }, System.currentTimeMillis()))
+        val arr = JSONArray()
+        list.take(RECENT_MAX).forEach { r ->
+            arr.put(JSONObject().apply {
+                put("rid", r.rid)
+                put("nick", r.nick)
+                put("at", r.at)
+            })
+        }
+        sp.edit().putString("recent_rooms", arr.toString()).apply()
     }
 }
