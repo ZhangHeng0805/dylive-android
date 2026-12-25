@@ -647,10 +647,12 @@ private fun PanelHeader(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "直播监听面板",
-                    fontSize = 15.sp,
+                    "星曦向荣直播监听面板",
+                    fontSize = if (LocalConfiguration.current.screenWidthDp < 420) 13.sp else 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Panel.Text
+                    color = Panel.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
