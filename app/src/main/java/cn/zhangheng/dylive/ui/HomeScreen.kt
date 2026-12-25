@@ -705,14 +705,14 @@ private fun RoomCard(
                     }
                 }
                 // 封面：按 PC 端「单列卡片」样式（.lml-main 竖排时的 .lml-cover）——
-                // 通栏一个人占一行，完整展示不裁剪（contain），高度随图自适应，
-                // 最短 8rem、最长 26rem 封顶，竖屏封面不会把卡片撑到看不见信息
+                // 通栏一个人占一行，完整展示不裁剪（contain），高度随图自适应
+                // 高度上限按 PC 的 26rem 与卡片宽度比例（约 0.4）折算，竖图/方图不会占掉半屏
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF14161C))
-                        .heightIn(min = 128.dp, max = 416.dp),
+                        .heightIn(min = 128.dp, max = 240.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     if (bmp != null) {
