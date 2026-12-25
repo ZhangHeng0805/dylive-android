@@ -36,6 +36,28 @@ object Prefs {
         get() = sp.getString("play_quality", "") ?: ""
         set(v) = sp.edit().putString("play_quality", v).apply()
 
+    // ------------------------------------------------------------ 录制分段
+    // 两条上限任一到点就自动封片换新文件，录制不中断；改完从下一段开始生效
+
+    /** 单段最长时长（分钟） */
+    var segMin: Int
+        get() = sp.getInt("seg_min", DEFAULT_SEG_MIN).coerceIn(SEG_MIN_RANGE)
+        set(v) = sp.edit().putInt("seg_min", v.coerceIn(SEG_MIN_RANGE)).apply()
+
+    /** 单段最大体积（MB） */
+    var segMb: Int
+        get() = sp.getInt("seg_mb", DEFAULT_SEG_MB).coerceIn(SEG_MB_RANGE)
+        set(v) = sp.edit().putInt("seg_mb", v.coerceIn(SEG_MB_RANGE)).apply()
+
+    const val DEFAULT_SEG_MIN = 10
+    const val DEFAULT_SEG_MB = 500
+
+    /** 1 分钟～3 小时 */
+    val SEG_MIN_RANGE = 1..180
+
+    /** 20MB～8GB */
+    val SEG_MB_RANGE = 20..8192
+
     // ------------------------------------------------------------ 开播 / 下播提醒
 
     /** 开播提醒：主播一开播就发通知（独立于常驻的监听通知） */

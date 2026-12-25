@@ -69,8 +69,6 @@ class MonitorService : Service() {
         private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
         private const val ACTION_STOP_RECORD = "cn.zhangheng.dylive.action.STOP_RECORD"
 
-        private const val MAX_SEG_BYTES = 500L * 1024 * 1024
-        private const val MAX_SEG_MS = 10L * 60 * 1000
         private const val MAX_RETRY = 10
         private const val BUF_SIZE = 256 * 1024
 
@@ -134,6 +132,10 @@ class MonitorService : Service() {
     /** 当前这一段开始写流的时刻；和 recAccMs 相加就是本场已录时长 */
     @Volatile
     private var segStartAt = 0L
+
+    /** 分段上限：设置页里可改，每段开始时重新读，改完从下一段生效 */
+    private val segBytes: Long get() = Prefs.segMb.toLong() * 1024 * 1024
+    private val segMs: Long get() = Prefs.segMin.toLong() * 60_000
 
     @Volatile
     private var activeCall: Call? = null
@@ -643,7 +645,7 @@ class MonitorService : Service() {
                                 AppState.spec.value = probe.snapshot(kbps)
                                 AppState.recMs.value = recBase + (now - segStart).coerceAtLeast(0)
                             }
-                            if (writer.bytes >= MAX_SEG_BYTES || writer.elapsedMs >= MAX_SEG_MS) {
+                            if (writer.bytes >= segBytes || writer.elapsedMs >= segMs) {
                                 reason = StopReason.SEGMENT_FULL
                                 break
                             }

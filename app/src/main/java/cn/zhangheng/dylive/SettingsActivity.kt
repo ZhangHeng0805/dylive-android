@@ -24,12 +24,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +79,10 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var notifyOffline by remember { mutableStateOf(Prefs.notifyOffline) }
     var notifySound by remember { mutableStateOf(Prefs.notifySound) }
     var notifyVibrate by remember { mutableStateOf(Prefs.notifyVibrate) }
+    // 录制分段：时长（分钟）/ 大小（MB），两条上限任一到点就封片换新文件
+    var segMin by remember { mutableIntStateOf(Prefs.segMin) }
+    var segMb by remember { mutableIntStateOf(Prefs.segMb) }
+    var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
     var tick by remember { mutableIntStateOf(0) }
     val allFiles = remember(tick) { Archive.hasAllFiles() }
@@ -103,7 +112,7 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         Text("设置", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "开播提醒 · 存储权限 · 后台运行",
+                            "开播提醒 · 录制分段 · 存储权限",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             maxLines = 1,
@@ -210,6 +219,26 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
+            // ---------------- 录制分段 ----------------
+            item { SectionTitle("录制分段") }
+            item {
+                PanelCard {
+                    Column(Modifier.fillMaxWidth()) {
+                        InfoRow("单段时长", "$segMin 分钟", null) { segEdit = "min" }
+                        RowDivider()
+                        InfoRow("单段大小", "$segMb MB", null) { segEdit = "mb" }
+                        RowDivider()
+                        Text(
+                            "时长和大小任一条先到就自动封片，换新文件接着录，录制不中断。" +
+                                "改完从下一段开始生效，正在录的这段还按老设置走；点上面两行可以直接改。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
             // ---------------- 存储 ----------------
             item { SectionTitle("存储") }
             item {
@@ -290,6 +319,71 @@ private fun SettingsScreen(onExit: () -> Unit) {
             item { Spacer(Modifier.height(16.dp)) }
         }
     }
+
+    // 分段数值编辑：弹出数字输入，范围之外直接禁用「确定」
+    segEdit?.let { mode ->
+        val isMin = mode == "min"
+        NumberDialog(
+            title = if (isMin) "单段时长" else "单段大小",
+            unit = if (isMin) "分钟" else "MB",
+            init = if (isMin) segMin else segMb,
+            range = if (isMin) Prefs.SEG_MIN_RANGE else Prefs.SEG_MB_RANGE,
+            onDismiss = { segEdit = null },
+            onConfirm = { v ->
+                if (isMin) {
+                    segMin = v
+                    Prefs.segMin = v
+                } else {
+                    segMb = v
+                    Prefs.segMb = v
+                }
+                segEdit = null
+            }
+        )
+    }
+}
+
+/** 数字输入弹窗：只收数字，范围外的值不让确定 */
+@Composable
+private fun NumberDialog(
+    title: String,
+    unit: String,
+    init: Int,
+    range: IntRange,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var text by remember { mutableStateOf(init.toString()) }
+    val n = text.toIntOrNull()
+    val ok = n != null && n in range
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { s -> text = s.filter { it.isDigit() }.take(5) },
+                    label = { Text(unit) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "可填 ${range.first}–${range.last} $unit" + if (!ok && text.isNotEmpty()) "，当前值不在范围内" else "",
+                    fontSize = 9.sp,
+                    color = if (!ok && text.isNotEmpty()) Panel.Danger else Panel.Muted
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { n?.let(onConfirm) }, enabled = ok) { Text("确定") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 @Composable
