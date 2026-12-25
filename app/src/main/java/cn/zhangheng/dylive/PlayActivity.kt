@@ -15,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,18 +36,19 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -132,7 +134,9 @@ class PlayActivity : ComponentActivity() {
     }
 }
 
+// 底部上拉选择框（ModalBottomSheet）在 material3 里仍标着 experimental，这里显式 opt-in
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayScreen(rid: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -160,6 +164,9 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     var fullscreen by remember { mutableStateOf(false) }
     /** 旋转会重建 TextureView 的 surface，中间给个「旋转中」提示，避免看到残留错位画面 */
     var rotating by remember { mutableStateOf(false) }
+    /** 清晰度上拉选择框：控制条第二个按钮点开后从底部弹出档位列表 */
+    var qualitySheet by remember { mutableStateOf(false) }
+    val qualitySheetState = rememberModalBottomSheetState()
     /** 原始视频像素宽高（来自播放器 VideoSize），画框一律按它算比例，绝不拉伸 */
     var videoW by remember { mutableStateOf(0) }
     var videoH by remember { mutableStateOf(0) }
@@ -636,40 +643,30 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 ) {
                     // 第一行：播放/暂停 + 音量 + 直播标识
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (playing) "❚❚" else "▶",
-                            color = Color.White,
-                            fontSize = 16.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    if (playing) {
-                                        exo.pause()
-                                        playing = false
-                                        showBar = true
-                                    } else {
-                                        exo.play()
-                                        playing = true
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                        Text(
-                            if (muted || volume == 0f) "静音" else "声音",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clickable {
-                                    muted = !muted
-                                    if (muted) {
-                                        if (volume > 0f) lastVolume = volume
-                                        volume = 0f
-                                    } else {
-                                        volume = if (lastVolume > 0f) lastVolume else 1f
-                                    }
-                                    exo.volume = volume
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
+                        CircleButton(if (playing) "❚❚" else "▶") {
+                            if (playing) {
+                                exo.pause()
+                                playing = false
+                                showBar = true
+                            } else {
+                                exo.play()
+                                playing = true
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        PillButton(
+                            label = if (muted || volume == 0f) "静音" else "声音",
+                            active = muted || volume == 0f
+                        ) {
+                            muted = !muted
+                            if (muted) {
+                                if (volume > 0f) lastVolume = volume
+                                volume = 0f
+                            } else {
+                                volume = if (lastVolume > 0f) lastVolume else 1f
+                            }
+                            exo.volume = volume
+                        }
                         Slider(
                             value = volume,
                             onValueChange = { v ->
@@ -705,43 +702,28 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
 
                     Spacer(Modifier.height(4.dp))
 
-                    // 第二行：清晰度（左，可横滑）+ 画面比例 / 旋转（右）
+                    // 第二行：清晰度（点开上拉选择框）+ 截帧 / 比例 / 旋转 / 全屏
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (qualities.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                items(qualities) { code ->
-                                    QualityChip(
-                                        label = Quality.zh(code),
-                                        selected = code == currentCode
-                                    ) {
-                                        if (code != currentCode) {
-                                            val option = streams.firstOrNull { it.quality == code }
-                                            if (option != null) play(option) else reload(code)
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            Spacer(Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.width(8.dp))
+                        QualityPickButton(
+                            label = Quality.zh(currentCode),
+                            enabled = qualities.isNotEmpty(),
+                            onClick = { qualitySheet = true }
+                        )
+                        Spacer(Modifier.weight(1f))
                         // 截帧：把当前画面存成 jpg，落在录像同一个日期目录里
                         ControlButton("截帧") { captureFrame() }
-                        Spacer(Modifier.width(6.dp))
-                        ControlButton(if (fillMode) "铺满" else "适应") {
+                        Spacer(Modifier.width(7.dp))
+                        ControlButton(if (fillMode) "铺满" else "适应", active = fillMode) {
                             fillMode = !fillMode
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(7.dp))
                         // 每点一次画面顺时针转 90°：0 → 90 → 180 → 270 → 0
-                        ControlButton("旋转") {
+                        ControlButton("旋转", active = rotation != 0) {
                             rotation = (rotation + 90) % 360
                             rotating = true
                             AppState.log("画面旋转 $rotation°")
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(7.dp))
                         ControlButton("全屏") {
                             // 全屏靠屏幕方向适配画面，先把手动旋转归零，免得横屏后画面侧躺
                             if (rotation != 0) {
@@ -776,6 +758,75 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
+                }
+            }
+
+            // ---------------- 清晰度上拉选择框：换档即切流，直播流自己会重连 ----------------
+            if (qualitySheet) {
+                ModalBottomSheet(
+                    onDismissRequest = { qualitySheet = false },
+                    sheetState = qualitySheetState,
+                    containerColor = Color(0xFF15171C),
+                    contentColor = Color.White,
+                    scrimColor = Color(0xB3000000),
+                    dragHandle = {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 10.dp, bottom = 4.dp)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x4DFFFFFF))
+                        )
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 20.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "选择清晰度",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                Quality.zh(currentCode),
+                                color = Color(0xFF8FB4FF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Text(
+                            if (spec.isEmpty) "正在识别当前流规格…" else spec.text(),
+                            color = Color(0xFF8A91A3),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        qualities.forEach { code ->
+                            QualitySheetRow(
+                                label = Quality.zh(code),
+                                selected = code == currentCode,
+                                onClick = {
+                                    // 先收起选择框，动画结束再切流，避免切换瞬间画面跳动被框挡住
+                                    scope.launch { qualitySheetState.hide() }.invokeOnCompletion {
+                                        qualitySheet = false
+                                        if (code != currentCode) {
+                                            val option = streams.firstOrNull { it.quality == code }
+                                            if (option != null) play(option) else reload(code)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -813,14 +864,19 @@ private fun videoCodecName(f: Format?): String {
 }
 
 @Composable
-private fun ControlButton(label: String, onClick: () -> Unit) {
-    // 固定最小触控高度 + 固定宽度，窄屏三连排也不会互相抢点击区
+private fun ControlButton(label: String, active: Boolean = false, onClick: () -> Unit) {
+    // 固定宽高 + 描边：四个并排也不会互相抢点击区，激活态（铺满 / 已旋转）用主色标出来
     Box(
         modifier = Modifier
-            .width(52.dp)
-            .height(30.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color(0x33FFFFFF))
+            .width(48.dp)
+            .height(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (active) Color(0xFF2E6BE6) else Color(0x33FFFFFF))
+            .border(
+                1.dp,
+                if (active) Color(0xFF4C86FF) else Color(0x1FFFFFFF),
+                RoundedCornerShape(9.dp)
+            )
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -828,21 +884,95 @@ private fun ControlButton(label: String, onClick: () -> Unit) {
     }
 }
 
+/** 第一行左侧的圆形播放/暂停键 */
 @Composable
-private fun QualityChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) Color(0xFF2E6BE6) else Color(0x33FFFFFF)
+private fun CircleButton(symbol: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color(0x33FFFFFF))
+            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(symbol, color = Color.White, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+/** 第一行「声音 / 静音」这类小胶囊开关 */
+@Composable
+private fun PillButton(label: String, active: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(32.dp)
             .clip(RoundedCornerShape(50))
-            .background(bg)
+            .background(if (active) Color(0x33FFFFFF) else Color(0x1AFFFFFF))
+            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(50))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             label,
+            color = if (active) Color(0xFFCBD5E1) else Color(0xFFE5E7EB),
+            fontSize = 11.sp,
+            maxLines = 1
+        )
+    }
+}
+
+/** 控制条上的清晰度入口：显示当前中文档位，点开从底部上拉选择框 */
+@Composable
+private fun QualityPickButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (enabled) Color(0xFF2E6BE6) else Color(0x33FFFFFF))
+            .border(
+                1.dp,
+                if (enabled) Color(0xFF4C86FF) else Color(0x1FFFFFFF),
+                RoundedCornerShape(9.dp)
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (enabled) "清晰度 $label" else "清晰度 -",
             color = Color.White,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+        Spacer(Modifier.width(5.dp))
+        Text("▲", color = Color(0xCCFFFFFF), fontSize = 7.sp)
+    }
+}
+
+/** 上拉选择框里的一行档位：选中行高亮 + 右侧对勾 */
+@Composable
+private fun QualitySheetRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) Color(0x332E6BE6) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            color = if (selected) Color(0xFF8FB4FF) else Color(0xFFE5E7EB),
+            fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
+        Spacer(Modifier.weight(1f))
+        if (selected) {
+            Text("✓", color = Color(0xFF8FB4FF), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
