@@ -80,14 +80,22 @@ class ArchiveActivity : ComponentActivity() {
 private fun ArchiveScreen(onExit: () -> Unit) {
     val ctx = LocalContext.current
     val root = remember { Archive.root() }
-    var dir by remember {
-        mutableStateOf(
-            AppState.sessionDir.value
-                ?.let { File(it) }
-                ?.takeIf { it.isDirectory }
-                ?: root
-        )
+    // 进来时的落地目录：直播/录制中直接进当天日期目录，否则进该主播自己的目录
+    val startDir = remember {
+        val rid = AppState.webRid.value.ifBlank { Prefs.webRid }
+        val nick = AppState.nickName.value.ifBlank { Prefs.cachedNick(rid) }
+        val session = AppState.sessionDir.value?.let { File(it) }
+        val room = if (rid.isNotBlank() || nick.isNotBlank()) Archive.roomDir(nick, rid) else null
+        val today = room?.let { File(it, Archive.dateDir(System.currentTimeMillis())) }
+        when {
+            session != null && session.isDirectory -> session
+            // 在播但还没开录：当天有目录（今天录过）就进日期目录，没有就停在主播目录
+            (AppState.living.value || AppState.recording.value) && today != null && today.isDirectory -> today
+            room != null && room.isDirectory -> room
+            else -> root
+        }
     }
+    var dir by remember { mutableStateOf(startDir) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var reload by remember { mutableStateOf(0) }
 
