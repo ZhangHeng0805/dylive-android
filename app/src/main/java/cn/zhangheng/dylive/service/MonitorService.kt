@@ -355,7 +355,11 @@ class MonitorService : Service() {
                 val why = r.error ?: "未知原因"
                 if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, webRid)
                 if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, webRid)
-                if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
+                if (r.nickName.isNotBlank()) {
+                    AppState.nickName.value = r.nickName
+                    // 未开播也要缓存主播名：接口只在 data.user 里给，拿到了就记下来
+                    Prefs.saveRoomInfo(webRid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(webRid) })
+                }
                 if (r.title.isNotBlank()) AppState.title.value = r.title
                 if (failCount == 1 || failCount % 10 == 0) {
                     AppState.log("未开播：$why")

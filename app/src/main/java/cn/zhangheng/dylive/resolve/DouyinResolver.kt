@@ -122,15 +122,15 @@ object DouyinResolver {
         val room = arr.optJSONObject(0) ?: return ResolveResult(false, error = "房间字段缺失")
         val status = room.optInt("status", 0)
         val title = room.optString("title", "")
-        val nick = room.optJSONObject("owner")?.optString("nickname", "").orEmpty()
+        // 在播时主播信息在 room.owner；未开播时 room 里没有 owner，主播信息挪到了 data.user
+        val user = data.optJSONObject("user")
+        val owner = room.optJSONObject("owner") ?: user
+        val nick = owner?.optString("nickname", "").orEmpty()
+            .ifBlank { user?.optString("nickname", "").orEmpty() }
         val users = room.optString("user_count_str", "")
         // 封面：cover.url_list[0]，取不到就空着（不影响录制）
         val cover = room.optJSONObject("cover")?.optJSONArray("url_list")?.optString(0).orEmpty()
-        val avatar = room.optJSONObject("owner")
-            ?.optJSONObject("avatar_thumb")
-            ?.optJSONArray("url_list")
-            ?.optString(0)
-            .orEmpty()
+        val avatar = avatarOf(owner) ?: avatarOf(user).orEmpty()
 
         if (status != 2) {
             // 未开播也带上封面/头像，面板上照样显示主播样子
@@ -189,4 +189,11 @@ object DouyinResolver {
     }
 
     private fun rank(q: String): Int = qualityOrder.indexOf(q).let { if (it < 0) 90 else it }
+
+    /** 头像在 avatar_thumb.url_list[0]，owner / user 两处结构一致 */
+    private fun avatarOf(o: JSONObject?): String? = o
+        ?.optJSONObject("avatar_thumb")
+        ?.optJSONArray("url_list")
+        ?.optString(0)
+        ?.takeIf { it.isNotBlank() }
 }
