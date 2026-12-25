@@ -4,6 +4,8 @@
 
 桌面图标叫「直播监听工具」，App 内页头是「星曦向荣直播监听面板」，与 PC 端保持一致。
 
+PC 端（Windows 版）开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
+
 | 项 | 值 |
 |---|---|
 | 包名 | `cn.zhangheng.dylive` |
@@ -11,6 +13,7 @@
 | 系统要求 | Android 10 及以上（minSdk 29 / targetSdk 36 / compileSdk 36） |
 | 技术栈 | Kotlin 2.5.0 + Jetpack Compose（Material 3）+ OkHttp 4.12 + Media3 1.9.5 |
 | 工具链 | AGP 9.5.3 / Gradle 9.9.4 / buildTools 36.1.0 / Java 17 字节码（编译用 Android Studio 自带 jbr） |
+| PC 端仓库 | <https://github.com/ZhangHeng0805/LiveMonitoringRecording> |
 | 作者 | 星曦向荣 · zhangheng_0805@163.com |
 
 ---
@@ -248,6 +251,13 @@ $env:JAVA_HOME = 'E:\Program Files\Android\Android Studio\jbr'
 
 - **1.0.0**：首个完整版本。监听 + 录制双开关、自动分段、自解析封片、断流自愈、纯享播放（清晰度上拉选择 / 旋转 / 全屏 / 截帧 / 实时规格）、开播下播提醒、最近监听 10 条、直播记录目录、进入直播间、设置页（刷新频率 / 提醒 / 分段 / 存储 / 电池 / 关于）。
 - 更早的内部验证阶段：先验证 A 路可得、锁屏续录、mp4 可播、断流自愈四件事，跑通后再补功能。
+
+---
+
+## 相关项目
+
+- **PC 端（Windows）· 星曦向荣直播监听**：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
+  本安卓版只保留其中的「监听 + 录制 + 纯享播放」，归档目录与文件命名和 PC 端完全一致，两边的录像可以合并到同一个目录里统一管理。
 
 ---
 
