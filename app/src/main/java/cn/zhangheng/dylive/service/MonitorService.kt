@@ -546,6 +546,12 @@ class MonitorService : Service() {
                     // 下播了，这一场结束：之前手动停录的抑制也一起清掉，下次开播照常自动录
                     autoRecBlocked = false
                     notifyEvent(false)
+                    // 没开「循环监听」：这一场播完就收工，不再干等下一场（PC 端 record.isLoop=false 同义）
+                    if (!Prefs.loopListen) {
+                        AppState.log("本场已结束，「循环监听」关闭，停止监听")
+                        shutdown()
+                        return
+                    }
                 }
                 // retryable = 网络/风控/在播但没拿到地址，属于 A 路失败，界面才给「兜底取流」
                 AppState.aRouteFailed.value = r.retryable

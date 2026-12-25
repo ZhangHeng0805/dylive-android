@@ -74,6 +74,11 @@ object Prefs {
         get() = sp.getBoolean("auto_record", false)
         set(v) = sp.edit().putBoolean("auto_record", v).apply()
 
+    /** 循环监听：本场下播后继续守着等下一场（默认开，与 PC 端 record.isLoop=true 一致） */
+    var loopListen: Boolean
+        get() = sp.getBoolean("loop_listen", true)
+        set(v) = sp.edit().putBoolean("loop_listen", v).apply()
+
     /** 开播提醒：主播一开播就发通知（独立于常驻的监听通知） */
     var notifyLive: Boolean
         get() = sp.getBoolean("notify_live", true)

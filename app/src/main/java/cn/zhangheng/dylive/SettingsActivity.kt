@@ -93,6 +93,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var pollSec by remember { mutableIntStateOf(Prefs.pollSec) }
     // 开播自动录制
     var autoRec by remember { mutableStateOf(Prefs.autoRecord) }
+    // 循环监听：下播后是否继续守着等下一场
+    var loopOn by remember { mutableStateOf(Prefs.loopListen) }
     var pollEdit by remember { mutableStateOf(false) }
     var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
@@ -274,11 +276,20 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
-            // ---------------- 自动录制 ----------------
-            item { SectionTitle("自动录制") }
+            // ---------------- 监听与录制 ----------------
+            item { SectionTitle("监听与录制") }
             item {
                 PanelCard {
                     Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            "循环监听",
+                            "本场下播后继续守着，主播再开播接着监听/录制；关掉则这一场播完就自动停止监听",
+                            loopOn
+                        ) {
+                            loopOn = it
+                            Prefs.loopListen = it
+                        }
+                        RowDivider()
                         SwitchRow(
                             "开播自动录制",
                             "监听中一检测到开播就自动开始录，不用再点「开始录制」；手动停止录制后本场不再自动录，下播或换台后恢复",
