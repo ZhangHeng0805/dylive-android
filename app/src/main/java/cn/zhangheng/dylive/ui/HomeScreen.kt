@@ -10,8 +10,10 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -336,11 +339,17 @@ private fun Pill(text: String, bg: Color, fg: Color) {
     }
 }
 
+/** 与 PC 网页端一致的卡片外观：白底 + 1dp 浅灰描边 + 12dp 圆角 */
+private val CardBorder = BorderStroke(1.dp, Color(0xFFE4E7EC))
+private val CardShape = RoundedCornerShape(12.dp)
+
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = CardBorder,
+        shape = CardShape,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -384,6 +393,8 @@ private fun RoomCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = CardBorder,
+        shape = CardShape,
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(12.dp)) {
@@ -466,7 +477,10 @@ private fun RoomCard(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 10.dp),
+                color = Color(0xFFF0F1F4)
+            )
 
             // 封面：优先用内存里的（没开录也有图），其次用归档目录里存下来的 jpg
             val bmp = remember(cover, coverPath) {
@@ -518,8 +532,9 @@ private fun RoomCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xFFF8F9FB))
+                    .border(1.dp, Color(0xFFEEF0F3), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -564,7 +579,10 @@ private fun RoomCard(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 10.dp, bottom = 10.dp),
+                color = Color(0xFFF0F1F4)
+            )
 
             // 监听、录制各自一个键：没开就是"开始…"，开着就是"停止…"，互斥不会点错
             // 录制键只在直播真的开起来后才出现（或正在录、待录时保留，方便随时停）
