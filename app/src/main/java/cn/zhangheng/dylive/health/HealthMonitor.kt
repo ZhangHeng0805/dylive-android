@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -39,6 +40,39 @@ object HealthMonitor {
     /** 两次自动重启之间至少隔多久 */
     private const val RESTART_GAP_MS = 5 * 60 * 1000L
 
+    /**
+     * 界面上的一条检查项，字段对着 PC 端 `index.js` 里 buildHealthView 造出来的 check：
+     * name + 一句话短状态（pill 上显示）+ 明细键值对 + 可选的原因说明。
+     */
+    data class Check(
+        val id: String,
+        val name: String,
+        val icon: String,
+        /** ok / warn / error / off，和 PC 端 CSS 的 .is-* 同四档 */
+        val level: String,
+        val short: String,
+        val tip: String,
+        val details: List<Pair<String, String>>,
+        val reason: String = ""
+    )
+
+    /** 健康总览（本版单房间），对齐 PC 端 /alert/status 里 healthRooms 的一条 */
+    data class Snapshot(
+        val level: String,
+        val summary: String,
+        val reason: String,
+        val checks: List<Check>,
+        val checkedAt: Long,
+        val living: Boolean,
+        val recording: Boolean
+    )
+
+    /**
+     * 首页卡片健康条、分区标题的健康入口、健康总览弹窗都读这一份快照。
+     * 没在监听时为 null（界面显示「未开始监听」而不是停在上一场的结论）。
+     */
+    val snapshot = MutableStateFlow<Snapshot?>(null)
+
     private var job: Job? = null
     private var onRestart: () -> Unit = {}
     private var notifier: (HealthLevel, String, String) -> Unit = { _, _, _ -> }
@@ -50,6 +84,7 @@ object HealthMonitor {
     private var refreshConsec = 0
     private var refreshFirstAt = 0L
     private var refreshLastOkAt = 0L
+    private var refreshLastFailAt = 0L
     private var refreshLastError = ""
     private var refreshAlerted = false
 
@@ -83,10 +118,18 @@ object HealthMonitor {
         onRestart = onRestartRecording
         notifier = notify
         if (job?.isActive == true) return
+        // 界面先拿到一份初始快照，别让健康条空着等第一个 15 秒
+        synchronized(this) { snapshot.value = buildView(System.currentTimeMillis()) }
         job = scope.launch {
             while (currentCoroutineContext().isActive) {
                 delay(Prefs.HEALTH_TICK_SEC * 1000L)
-                if (!Prefs.healthEnabled) continue
+                if (!Prefs.healthEnabled) {
+                    // 关掉体检也要让界面知道：总览显示「检查未启用」，不要停在上一份结论
+                    synchronized(this@HealthMonitor) {
+                        snapshot.value = disabledAt(System.currentTimeMillis())
+                    }
+                    continue
+                }
                 // 体检自身出错不能把守护协程搞死
                 quietly { tick(System.currentTimeMillis()) }
             }
@@ -100,6 +143,19 @@ object HealthMonitor {
             resetSession()
             resetRefresh()
             lastSentAt.clear()
+            snapshot.value = null
+        }
+    }
+
+    /** 设置页改了健康检查开关后立刻重算一次，不用等下一个体检周期 */
+    fun publishNow() {
+        synchronized(this) {
+            val now = System.currentTimeMillis()
+            snapshot.value = when {
+                !Prefs.healthEnabled -> disabledAt(now)
+                job?.isActive == true -> buildView(now)
+                else -> null
+            }
         }
     }
 
@@ -124,6 +180,7 @@ object HealthMonitor {
         refreshAttempts++
         refreshFailures++
         refreshConsec++
+        refreshLastFailAt = now
         refreshLastError = error
     }
 
@@ -150,11 +207,14 @@ object HealthMonitor {
             // 下播/未开播：录制相关的计数清空，下一场重新给 3 次自动重启机会
             resetSession()
             checkRefresh(now, room)
+            snapshot.value = buildView(now)
             return
         }
         checkRecording(now, room)
         checkDisk(now, room)
         checkRefresh(now, room)
+        // 判定跑完再出快照，界面看到的结论和告警用的是同一份数据
+        snapshot.value = buildView(now)
     }
 
     private fun checkRecording(now: Long, room: String) {
@@ -288,6 +348,151 @@ object HealthMonitor {
         refreshAlerted = true
     }
 
+    // ---------------------------------------------------------------- 界面快照
+
+    /**
+     * 按当前计数拼出一份总览。判定口径和上面的 checkXxx 完全一致（同一批字段、同一套阈值），
+     * 所以「总览显示正常但日志在报异常」这种情况不会出现。
+     */
+    private fun buildView(now: Long): Snapshot {
+        val living = AppState.living.value
+        val recording = AppState.recording.value
+        val wanted = AppState.recordWanted.value
+        val limit = Prefs.HEALTH_REFRESH_FAILURE_LIMIT
+        val errWindowMs = Prefs.HEALTH_ERROR_WINDOW_SEC * 1000L
+        val errs = errorTimes.count { now - it <= errWindowMs }
+        val startupTimeout = wanted && !recording && pendingSince > 0L &&
+            now - pendingSince > Prefs.HEALTH_STARTUP_TIMEOUT_SEC * 1000L
+
+        // ---------- 录制 ----------
+        val recordLevel = when {
+            !living -> "off"
+            errs >= limit || stallCount >= 3 -> "error"
+            stallCount > 0 || startupTimeout -> "warn"
+            else -> "ok"
+        }
+        val recordShort = when {
+            errs >= limit -> "异常 $errs 次"
+            stallCount > 0 -> "停滞 $stallCount 次"
+            startupTimeout -> "启动超时"
+            !living -> "未开播"
+            !recording -> "未录制"
+            else -> "正常"
+        }
+        val recordTip = when {
+            !living -> "主播未开播，没有录制可检查"
+            errs >= limit -> "最近 ${Prefs.HEALTH_ERROR_WINDOW_SEC} 秒内录制异常 $errs 次（阈值 $limit）"
+            stallCount > 0 -> "检测到录制停滞 $stallCount 次" +
+                if (restartCount > 0) "，已自动重启 $restartCount 次" else ""
+            startupTimeout -> "开了录制但超过 ${Prefs.HEALTH_STARTUP_TIMEOUT_SEC} 秒还没起来"
+            !recording -> "录制开关未开启，只监听不录制"
+            else -> "录制状态正常" + if (restartCount > 0) "，本场自动重启 $restartCount 次" else ""
+        }
+        val record = Check(
+            id = "record",
+            name = "录制",
+            icon = "▣",
+            level = recordLevel,
+            short = recordShort,
+            tip = recordTip,
+            details = listOf(
+                "当前状态" to when {
+                    recording -> "录制中"
+                    wanted -> "等待开播"
+                    else -> "未录制"
+                },
+                "录制文件" to "${AppState.bytes.value / 1024 / 1024} MB",
+                "录制停滞" to "$stallCount 次",
+                "自动重启" to "$restartCount 次",
+                "最近异常" to "$errs 次 / ${Prefs.HEALTH_ERROR_WINDOW_SEC} 秒（阈值 $limit）"
+            ),
+            reason = if (recordLevel == "error") {
+                "录制在窗口内反复中断，建议检查网络与归档目录，必要时停止监听后重开"
+            } else {
+                ""
+            }
+        )
+
+        // ---------- 监听刷新 ----------
+        val neverOk = refreshLastOkAt <= 0L
+        // 至少留 3 个刷新周期余量，和 checkRefresh 的判定保持一致
+        val stallMs = maxOf(Prefs.HEALTH_REFRESH_STALL_SEC, Prefs.pollSec.toLong() * 3) * 1000L
+        val stalled = when {
+            refreshAttempts <= 0 -> false
+            neverOk -> now - refreshFirstAt > stallMs
+            else -> now - refreshLastOkAt > stallMs
+        }
+        val failing = refreshConsec >= limit || stalled
+        val refreshLevel = when {
+            refreshAttempts <= 0 -> "off"
+            failing -> if (neverOk || refreshConsec >= limit * 2) "error" else "warn"
+            refreshConsec > 0 -> "warn"
+            else -> "ok"
+        }
+        val refreshShort = when {
+            refreshAttempts <= 0 -> "无数据"
+            failing && neverOk -> "一直没成功"
+            failing && stalled -> "超时未刷新"
+            refreshConsec > 0 -> "失败 $refreshConsec 次"
+            else -> "正常"
+        }
+        val refreshDetails = ArrayList<Pair<String, String>>(6)
+        refreshDetails += "本场尝试" to "$refreshAttempts 次"
+        refreshDetails += "累计失败" to "$refreshFailures 次"
+        refreshDetails += "连续失败" to "$refreshConsec 次（阈值 $limit）"
+        refreshDetails += "最近成功" to if (neverOk) "本场暂无" else timeText(refreshLastOkAt)
+        if (refreshLastFailAt > 0L) refreshDetails += "最近失败" to timeText(refreshLastFailAt)
+        val refresh = Check(
+            id = "refresh",
+            name = "刷新",
+            icon = "↻",
+            level = refreshLevel,
+            short = refreshShort,
+            tip = when {
+                refreshAttempts <= 0 -> "本场还没有跑过监听刷新"
+                failing || refreshConsec > 0 -> "监听刷新异常：" + refreshLastError.ifBlank { "原因未知" }
+                neverOk -> "监听刷新正常"
+                else -> "监听刷新正常，最近一次成功在 ${timeText(refreshLastOkAt)}"
+            },
+            details = refreshDetails,
+            reason = if (refreshConsec > 0 || failing) refreshLastError else ""
+        )
+
+        val checks = listOf(record, refresh)
+        val weight = mapOf("off" to 0, "ok" to 1, "warn" to 2, "error" to 3)
+        val level = checks.maxByOrNull { weight[it.level] ?: 0 }?.level ?: "off"
+        val warnCount = checks.count { it.level == "warn" }
+        val errorCount = checks.count { it.level == "error" }
+        val summary = when {
+            errorCount > 0 -> "$errorCount 项异常"
+            warnCount > 0 -> "$warnCount 项需关注"
+            level == "off" -> "等待体检"
+            !living -> "等待开播"
+            else -> "运行正常"
+        }
+        // 总览正文只留一句原因，和 PC 端一样挑最能解释问题的那条
+        val reason = checks.firstOrNull { it.reason.isNotBlank() }
+            ?.let { "${it.name}：${it.reason}" }
+            .orEmpty()
+        return Snapshot(level, summary, reason, checks, now, living, recording)
+    }
+
+    /** 总开关关掉时的快照：两项都是「未启用」 */
+    private fun disabledAt(now: Long): Snapshot {
+        val off = { id: String, name: String, icon: String ->
+            Check(id, name, icon, "off", "未启用", "健康检查总开关没打开", emptyList())
+        }
+        return Snapshot(
+            level = "off",
+            summary = "检查未启用",
+            reason = "",
+            checks = listOf(off("record", "录制", "▣"), off("refresh", "刷新", "↻")),
+            checkedAt = now,
+            living = AppState.living.value,
+            recording = AppState.recording.value
+        )
+    }
+
     // ---------------------------------------------------------------- 出口
 
     private fun alert(level: HealthLevel, code: String, title: String, detail: String) {
@@ -322,6 +527,7 @@ object HealthMonitor {
         refreshConsec = 0
         refreshFirstAt = 0L
         refreshLastOkAt = 0L
+        refreshLastFailAt = 0L
         refreshLastError = ""
         refreshAlerted = false
     }

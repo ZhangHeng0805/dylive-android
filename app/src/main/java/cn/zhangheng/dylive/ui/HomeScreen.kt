@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,6 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import cn.zhangheng.dylive.ArchiveActivity
 import cn.zhangheng.dylive.PlayActivity
 import cn.zhangheng.dylive.SettingsActivity
@@ -77,6 +80,7 @@ import cn.zhangheng.dylive.core.RoomInput
 import cn.zhangheng.dylive.core.RoomLauncher
 import cn.zhangheng.dylive.core.RoomProbe
 import cn.zhangheng.dylive.core.StreamSpec
+import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.service.MonitorService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -136,6 +140,9 @@ fun HomeScreen() {
     // 卡片上的「更新于」+ 手动刷新按钮
     val lastRefreshAt by AppState.lastRefreshAt.collectAsState()
     var refreshing by remember { mutableStateOf(false) }
+    // 健康检查：后台每 15 秒体检一次的结果，卡片健康条 / 标题入口 / 总览弹窗共用
+    val health by HealthMonitor.snapshot.collectAsState()
+    var showHealth by remember { mutableStateOf(false) }
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
@@ -237,11 +244,16 @@ fun HomeScreen() {
                         color = Panel.Text
                     )
                     Spacer(Modifier.width(8.dp))
-                    if (living) {
-                        Tag("全部正常", Panel.Ok, Panel.SoftOk, 9)
-                    } else {
-                        Tag("等待开播", Panel.Muted, Panel.SoftGray, 9)
-                    }
+                    // 分区标题右侧就是健康入口（对应 PC 的 .lml-health-chip），点开健康总览
+                    val chip = healthChip(health, monitoring)
+                    Tag(
+                        chip.text,
+                        chip.fg,
+                        chip.bg,
+                        9,
+                        modifier = Modifier.clickable { showHealth = true },
+                        dot = chip.dot
+                    )
                     Spacer(Modifier.weight(1f))
                     Text(
                         "${if (rid.isBlank()) 0 else 1} 个房间",
@@ -311,6 +323,8 @@ fun HomeScreen() {
                     },
                     lastRefreshAt = lastRefreshAt,
                     refreshing = refreshing,
+                    health = health,
+                    onOpenHealth = { showHealth = true },
                     onRefresh = refresh@{
                         if (refreshing) return@refresh
                         val target = curRid.ifBlank { rid }
@@ -648,6 +662,291 @@ fun HomeScreen() {
             }
         )
     }
+
+    // 健康总览：卡片健康条和标题上的健康入口都开这一个弹窗
+    if (showHealth) {
+        HealthOverviewDialog(
+            health = health,
+            monitoring = monitoring,
+            roomName = nick.ifBlank { Prefs.webRid }.ifBlank { "当前直播间" },
+            onDismiss = { showHealth = false }
+        )
+    }
+}
+
+/** 分区标题上的健康入口状态（对应 PC 的 .lml-health-chip） */
+private data class HealthChip(
+    val text: String,
+    val fg: Color,
+    val bg: Color,
+    val dot: Color
+)
+
+private fun healthChip(health: HealthMonitor.Snapshot?, monitoring: Boolean): HealthChip = when {
+    !monitoring -> HealthChip("未开始监听", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    health == null -> HealthChip("检查中", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    health.level == "error" -> HealthChip("存在异常", Panel.Danger, Panel.SoftDanger, Panel.Danger)
+    health.level == "warn" -> HealthChip("需关注", Panel.Warn, Panel.SoftWarn, Panel.Warn)
+    health.level == "off" -> HealthChip("检查未启用", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    !health.living -> HealthChip("等待开播", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    else -> HealthChip("全部正常", Panel.Ok, Panel.SoftOk, Panel.Ok)
+}
+
+/** 卡片里的健康状态条：一句话结论 + 各项短状态，右侧箭头表示可点 */
+@Composable
+private fun HealthStrip(
+    health: HealthMonitor.Snapshot?,
+    monitoring: Boolean,
+    onClick: () -> Unit
+) {
+    val chip = healthChip(health, monitoring)
+    // 底色/主色跟着标题上那个入口走（未开播时整条是灰的），各 pill 再按自己那条检查上色
+    val fg = chip.fg
+    val bg = chip.bg
+    val summary = when {
+        !monitoring -> "开始监听后每 ${Prefs.HEALTH_TICK_SEC} 秒体检一次"
+        health == null -> "首次体检中…"
+        else -> health.summary
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("●", fontSize = 7.sp, color = fg)
+        Spacer(Modifier.width(5.dp))
+        Text("健康", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            summary,
+            fontSize = 9.sp,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        // 各项短状态（PC 的 pills）：没启用的不占位置
+        health?.checks?.filter { it.level != "off" }?.take(2)?.forEach { check ->
+            Spacer(Modifier.width(5.dp))
+            Text(
+                "${check.name}·${check.short}",
+                fontSize = 8.sp,
+                color = when (check.level) {
+                    "error" -> Panel.Danger
+                    "warn" -> Panel.Warn
+                    else -> Panel.Ok
+                },
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text("›", fontSize = 12.sp, color = Panel.Muted)
+    }
+}
+
+/** 健康总览弹窗：汇总 + 每条检查的明细，口径与 PC 端「健康总览 / 房间健康」一致（本版单房间合一屏） */
+@Composable
+private fun HealthOverviewDialog(
+    health: HealthMonitor.Snapshot?,
+    monitoring: Boolean,
+    roomName: String,
+    onDismiss: () -> Unit
+) {
+    // 配色跟标题上的健康入口一致：未开播/未监听时是灰的，别用「一切正常」的绿去骗眼睛
+    val chip = healthChip(health, monitoring)
+    val fg = chip.fg
+    val bg = chip.bg
+    val headline = when {
+        !monitoring -> "未开始监听"
+        health == null -> "等待首次体检…"
+        else -> health.summary
+    }
+    val sub = buildString {
+        append(roomName)
+        if (health != null) {
+            append(" · ")
+            append(if (health.living) "直播中" else "未直播")
+            append(" · ")
+            append(if (health.recording) "录制中" else "未录制")
+        }
+    }
+    // 自绘弹窗而不是 AlertDialog：M3 的 AlertDialog 会按自己的最小高度留一大块空白，
+    // 这里要的是 PC 那个「头部 + 可滚内容 + 底部分隔按钮」的紧凑样子
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 560.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color.White)
+                .border(1.dp, Panel.Line, RoundedCornerShape(14.dp))
+        ) {
+            Column {
+                // 头部：标题 + 关闭；和 PC 弹窗一样把正文和标题用分隔线分开
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "健康总览",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Panel.Text
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("✕", fontSize = 13.sp, color = Panel.Muted)
+                    }
+                }
+                HorizontalDivider(color = Panel.Line)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 470.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    // 汇总头：图标 + 结论 + 房间状态 + 最近体检时间
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(bg)
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("●", fontSize = 13.sp, color = fg)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(headline, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg)
+                            Spacer(Modifier.height(2.dp))
+                            Text(sub, fontSize = 9.sp, color = Panel.Sub, maxLines = 2)
+                        }
+                        if (health != null) {
+                            Text(
+                                "体检 ${refreshTimeText(health.checkedAt)}",
+                                fontSize = 8.sp,
+                                color = Panel.Muted
+                            )
+                        }
+                    }
+
+                    if (health != null) {
+                        Spacer(Modifier.height(8.dp))
+                        health.checks.forEach { check ->
+                            HealthCheckCard(check)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        if (health.reason.isNotBlank()) {
+                            Text(
+                                health.reason,
+                                fontSize = 9.sp,
+                                color = if (health.level == "error") Panel.Danger else Panel.Warn
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+
+                    Text(
+                        if (monitoring) {
+                            "后台每 ${Prefs.HEALTH_TICK_SEC} 秒体检一次，异常写进运行日志、警告与严重再发静音通知；判定口径与 PC 端一致。"
+                        } else {
+                            "监听未开启时不做体检，点「开始监听」后每 ${Prefs.HEALTH_TICK_SEC} 秒检查录制、磁盘与监听刷新。"
+                        },
+                        fontSize = 9.sp,
+                        color = Panel.Muted
+                    )
+                }
+                HorizontalDivider(color = Panel.Line)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("关闭", color = Panel.Primary) }
+                }
+            }
+        }
+    }
+}
+
+/** 单条检查（对应 PC 详情弹窗里的 .lml-hd-check）：名称 + 状态徽标 + 键值明细 + 原因 */
+@Composable
+private fun HealthCheckCard(check: HealthMonitor.Check) {
+    val fg = when (check.level) {
+        "ok" -> Panel.Ok
+        "warn" -> Panel.Warn
+        "error" -> Panel.Danger
+        else -> Panel.Muted
+    }
+    val bg = when (check.level) {
+        "ok" -> Panel.SoftOk
+        "warn" -> Panel.SoftWarn
+        "error" -> Panel.SoftDanger
+        else -> Panel.SoftGray
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(check.icon, fontSize = 11.sp, color = fg)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                check.name,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Panel.Text
+            )
+            Spacer(Modifier.weight(1f))
+            Tag(check.short, fg, bg, 9)
+        }
+        if (check.details.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            check.details.forEach { (k, v) ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(k, fontSize = 9.sp, color = Panel.Muted, modifier = Modifier.width(66.dp))
+                    Text(
+                        v,
+                        fontSize = 9.sp,
+                        color = Panel.Sub,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (check.reason.isNotBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(check.reason, fontSize = 9.sp, color = fg, maxLines = 3)
+        }
+    }
 }
 
 /** 卡片上「更新于」用的时间：当天只给时分秒，跨天补日期（PC 端是全量日期，手机 chip 放不下） */
@@ -792,6 +1091,8 @@ private fun RoomCard(
     onFallback: () -> Unit,
     lastRefreshAt: Long,
     refreshing: Boolean,
+    health: HealthMonitor.Snapshot?,
+    onOpenHealth: () -> Unit,
     onRefresh: () -> Unit
 ) {
     // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
@@ -1083,6 +1384,11 @@ private fun RoomCard(
                         )
                     }
                 }
+
+                Spacer(Modifier.height(8.dp))
+
+                // 健康状态条（对应 PC 卡片的 .lml-health）：一句话结论 + 各项短状态，点开总览
+                HealthStrip(health, monitoring, onOpenHealth)
             }
 
             HorizontalDivider(color = Panel.Line)

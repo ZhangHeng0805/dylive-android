@@ -59,6 +59,7 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.UsageReporter
+import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
 import cn.zhangheng.dylive.ui.PanelCard
@@ -353,6 +354,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         ) {
                             healthOn = it
                             Prefs.healthEnabled = it
+                            // 首页的健康条/总览立刻跟着变，不用等下一个 15 秒体检周期
+                            HealthMonitor.publishNow()
                         }
                         RowDivider()
                         SwitchRow(
