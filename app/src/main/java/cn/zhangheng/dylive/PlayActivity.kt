@@ -93,6 +93,9 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.StreamSpec
+import cn.zhangheng.dylive.cast.DlnaCaster
+import cn.zhangheng.dylive.cast.HlsCastServer
+import cn.zhangheng.dylive.cast.Renderer
 import cn.zhangheng.dylive.resolve.DouyinResolver
 import cn.zhangheng.dylive.resolve.StreamOption
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +170,16 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
     /** 清晰度上拉选择框：控制条第二个按钮点开后从底部弹出档位列表 */
     var qualitySheet by remember { mutableStateOf(false) }
     val qualitySheetState = rememberModalBottomSheetState()
+    /** 投屏：电视只认 hls（flv 绝大多数电视不认），所以单独留一份 hls 档位给投屏用 */
+    var hlsStreams by remember { mutableStateOf<List<StreamOption>>(emptyList()) }
+    var castSheet by remember { mutableStateOf(false) }
+    val castSheetState = rememberModalBottomSheetState()
+    var renderers by remember { mutableStateOf<List<Renderer>>(emptyList()) }
+    var scanning by remember { mutableStateOf(false) }
+    /** 投屏时在界面上的状态：null = 没在投屏；castGuard 是「电视掉了自动续投」的守护协程 */
+    var casting by remember { mutableStateOf<Renderer?>(null) }
+    var castBusy by remember { mutableStateOf(false) }
+    var castGuard by remember { mutableStateOf<Job?>(null) }
     /** 原始视频像素宽高（来自播放器 VideoSize），画框一律按它算比例，绝不拉伸 */
     var videoW by remember { mutableStateOf(0) }
     var videoH by remember { mutableStateOf(0) }
@@ -262,6 +275,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
             // flv 优先（和 PC 的 FLV 播放器一致），没有 flv 才退回 hls
             streams = r.streams.filter { !it.isHls }.ifEmpty { r.streams }
+            // 投屏单独用 hls 那一组（电视端基本只认 m3u8）
+            hlsStreams = r.streams.filter { it.isHls }
             val target = streams.firstOrNull { it.quality.equals(prefer, true) } ?: streams.first()
             play(target)
         }
@@ -334,6 +349,105 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 }
             }
         }
+    }
+
+    /** 扫局域网里的投屏设备（电视 / 盒子 / 投影），只在打开投屏面板时扫一次 */
+    fun scanRenderers() {
+        if (scanning) return
+        scanning = true
+        scope.launch {
+            val list = DlnaCaster.discover(ctx)
+            renderers = list
+            scanning = false
+            AppState.log(
+                if (list.isEmpty()) "投屏扫描：局域网里没发现 DLNA 设备"
+                else "投屏扫描：发现 ${list.size} 台（${list.joinToString("、") { it.name }}）"
+            )
+        }
+    }
+
+    fun stopCast() {
+        val r = casting
+        casting = null
+        castGuard?.cancel()
+        castGuard = null
+        HlsCastServer.stop()
+        if (r == null) return
+        scope.launch {
+            DlnaCaster.stop(r)
+            AppState.log("停止投屏：${r.name}")
+            Toast.makeText(ctx, "已停止投屏", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 把当前直播推给电视。
+     *
+     * 走本机中转（[HlsCastServer]）而不是直接把抖音地址给电视：抖音的 m3u8 是滑动窗口，
+     * 电视的 DLNA 播放器拉到这种列表会播一片就停（实测小米 EA32），必须改写成 EVENT 列表。
+     * 档位固定用最低档 hls：同一台电视连 HD1 都 STOPPED，只有最低档吃得下。
+     */
+    fun castTo(r: Renderer) {
+        if (castBusy) return
+        val hls = hlsStreams.lastOrNull()
+        if (hls == null) {
+            Toast.makeText(ctx, "这次没拿到 hls 地址，先换一次清晰度再投", Toast.LENGTH_LONG).show()
+            return
+        }
+        castBusy = true
+        scope.launch {
+            val caption = listOf(nick, title)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            val local = withContext(Dispatchers.IO) { HlsCastServer.start(hls.url) }
+            if (local == null) {
+                castBusy = false
+                Toast.makeText(ctx, "本地中转没起来：确认手机连着 Wi-Fi（电视和手机要同一个局域网）", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val ok = DlnaCaster.cast(r, local, caption.ifBlank { "抖音直播" })
+            if (!ok) {
+                HlsCastServer.stop()
+                castBusy = false
+                Toast.makeText(ctx, "投屏失败：${r.name} 没接受这个地址，换一台设备再试", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            casting = r
+            castSheet = false
+            castBusy = false
+            AppState.log("投屏：${r.name}，${Quality.zh(hls.quality)}（本机中转 $local）")
+            Toast.makeText(ctx, "已投屏到 ${r.name}（${Quality.zh(hls.quality)}）", Toast.LENGTH_SHORT).show()
+            // 判断"电视真在播"只看它有没有来拿分片：小米那台明明在播，TransportState 却一直报 STOPPED，
+            // 拿状态判断会误续投，越续越乱
+            delay(12000)
+            if (HlsCastServer.lastSegmentAt() == 0L) {
+                Toast.makeText(ctx, "电视没来拉流（这类电视多数只能放最低码率），换台设备再试", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            AppState.log("投屏：${r.name} 已在拉流，开始守着")
+            castGuard?.cancel()
+            castGuard = launch {
+                while (true) {
+                    delay(10000)
+                    val cur = casting ?: break
+                    if (cur.controlUrl != r.controlUrl) break
+                    // 25 秒都没来拿分片，说明电视那头真断/播完了，把同一个地址重新推一次
+                    if (System.currentTimeMillis() - HlsCastServer.lastSegmentAt() < 25000) continue
+                    AppState.log("投屏：${cur.name} 超过 25 秒没拉流，自动续投")
+                    DlnaCaster.cast(cur, local, caption.ifBlank { "抖音直播" })
+                }
+            }
+        }
+    }
+
+    /** 退出页面：先把电视那头停掉，避免本地关了电视还在播 */
+    fun closeScreen() {
+        castGuard?.cancel()
+        castGuard = null
+        casting?.let { DlnaCaster.stopAway(it) }
+        casting = null
+        HlsCastServer.stop()
+        onClose()
     }
 
     DisposableEffect(exo) {
@@ -518,7 +632,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         OutlinedButton(onClick = { reload(currentCode) }) {
                             Text("重试", fontSize = 13.sp)
                         }
-                        OutlinedButton(onClick = onClose) { Text("退出", fontSize = 13.sp) }
+                        OutlinedButton(onClick = { closeScreen() }) { Text("退出", fontSize = 13.sp) }
                     }
                 }
             }
@@ -565,7 +679,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                                 color = Color.White,
                                 fontSize = 26.sp,
                                 modifier = Modifier
-                                    .clickable { onClose() }
+                                    .clickable { closeScreen() }
                                     .padding(horizontal = 8.dp)
                             )
                             Column(Modifier.weight(1f)) {
@@ -685,6 +799,33 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(10.dp))
+                        // 投屏：把 hls 地址交给电视自己拉，手机这路照常播，互不影响
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (casting != null) Color(0xFF2E6BE6) else Color(0x33FFFFFF))
+                                .border(
+                                    1.dp,
+                                    if (casting != null) Color(0xFF4C86FF) else Color(0x1FFFFFFF),
+                                    RoundedCornerShape(9.dp)
+                                )
+                                .clickable {
+                                    showBar = true
+                                    qualitySheet = false
+                                    castSheet = true
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (casting != null) "投屏中" else "投屏",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -761,6 +902,29 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 }
             }
 
+            // 控制条收起后也得能看出正在投屏：左下角挂一枚胶囊标出投到哪台电视
+            val casted = casting
+            if (casted != null && !fullscreen) {
+                Surface(
+                    color = Color(0x66000000),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        "投屏中 · ${casted.name}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .width(220.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
             // ---------------- 清晰度上拉选择框：换档即切流，直播流自己会重连 ----------------
             if (qualitySheet) {
                 ModalBottomSheet(
@@ -825,6 +989,169 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                                     }
                                 }
                             )
+                        }
+                    }
+                }
+            }
+
+            // ---------------- 投屏上拉面板：扫局域网 DLNA 设备（国产电视/盒子基本都支持） ----------------
+            if (castSheet) {
+                LaunchedEffect(Unit) { scanRenderers() }
+                ModalBottomSheet(
+                    onDismissRequest = { castSheet = false },
+                    sheetState = castSheetState,
+                    containerColor = Color(0xFF15171C),
+                    contentColor = Color.White,
+                    scrimColor = Color(0xB3000000),
+                    dragHandle = {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 10.dp, bottom = 4.dp)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0x4DFFFFFF))
+                        )
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 20.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "投屏到电视",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                if (scanning) "搜索中…" else "重新搜索",
+                                color = if (scanning) Color(0xFF8A91A3) else Color(0xFF8FB4FF),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { if (!scanning) scanRenderers() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        // 投屏固定走最低档 hls：电视解码器普遍弱，实测小米 EA32 连 HD1 都 STOPPED
+                        val castHls = hlsStreams.lastOrNull()
+                        Text(
+                            if (castHls == null) "这次没拿到 hls 地址，投屏要等刷新出 m3u8 才能用"
+                            else "按 ${Quality.zh(castHls.quality)} 推流（电视普遍只解最低档），手机上照常播",
+                            color = Color(0xFF8A91A3),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+
+                        // 正在投的那台：单独一条，带停止按钮
+                        casting?.let { r ->
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF23304A))
+                                    .border(1.dp, Color(0xFF4C86FF), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "正在投屏",
+                                        color = Color(0xFF8FB4FF),
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        r.label,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(Color(0x33FFFFFF))
+                                        .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(9.dp))
+                                        .clickable { stopCast() }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text("停止投屏", color = Color(0xFFE5E7EB), fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        if (scanning) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF8FB4FF),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("正在搜索局域网里的电视…", color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                            }
+                        } else if (renderers.isEmpty()) {
+                            Column(Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    "没搜到投屏设备",
+                                    color = Color(0xFFE5E7EB),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "确认手机和电视连的是同一个 Wi-Fi；小米/创维/海信这类电视要在设置里把「投屏」或「无线显示」打开。投屏只走 m3u8，flv 电视播不了。",
+                                    color = Color(0xFF8A91A3),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        } else {
+                            renderers.forEach { r ->
+                                val on = casting?.controlUrl == r.controlUrl
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (on) Color(0xFF23304A) else Color(0x14FFFFFF))
+                                        .clickable { if (!castBusy) castTo(r) }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        r.label,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        if (on) "投屏中" else if (castBusy) "推送中…" else "投屏",
+                                        color = if (on) Color(0xFF8FB4FF) else Color(0xFFCBD5E1),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     }
                 }

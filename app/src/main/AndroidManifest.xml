@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 投屏：SSDP 组播搜索要持 MulticastLock，否则多数机型收不到电视的应答 -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- 录像直接写外部公共目录（/storage/emulated/0/【星曦向荣】直播监听工具），
          免插数据线拉文件；自用侧载，不走商店审核，不受该权限的商店政策限制 -->
