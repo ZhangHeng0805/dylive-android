@@ -110,6 +110,44 @@ object Prefs {
         get() = sp.getBoolean("notify_vibrate", true)
         set(v) = sp.edit().putBoolean("notify_vibrate", v).apply()
 
+    // ------------------------------------------------------------ 健康检查
+    // 对齐 PC 端 record.health.* / refresh.health.* 的默认阈值，只有总开关和「停滞自动重启」
+    // 放到设置页，其余阈值按 PC 端默认值固定（自用场景够用，少一个能填错的输入框）
+
+    /** 健康检查总开关：录制启动超时/停滞/反复异常、磁盘不足、监听刷新连续失败 */
+    var healthEnabled: Boolean
+        get() = sp.getBoolean("health_enabled", true)
+        set(v) = sp.edit().putBoolean("health_enabled", v).apply()
+
+    /** 录制停滞时自动重启录制（每场最多 3 次、间隔 5 分钟，与 PC 端 record.health.autoRestart 一致） */
+    var healthAutoRestart: Boolean
+        get() = sp.getBoolean("health_auto_restart", true)
+        set(v) = sp.edit().putBoolean("health_auto_restart", v).apply()
+
+    /** 警告/严重级别的健康告警是否额外发一条通知（提示级只写运行日志） */
+    var healthNotify: Boolean
+        get() = sp.getBoolean("health_notify", true)
+        set(v) = sp.edit().putBoolean("health_notify", v).apply()
+
+    /** 体检粒度（秒） */
+    const val HEALTH_TICK_SEC = 15L
+    /** 开播 + 录制开关打开，超过这么久还没在录 → 告警 */
+    const val HEALTH_STARTUP_TIMEOUT_SEC = 180L
+    /** 体积在这个窗口内增长小于 [HEALTH_STALL_MIN_BYTES] 即判定停滞 */
+    const val HEALTH_STALL_WINDOW_SEC = 180L
+    const val HEALTH_STALL_MIN_BYTES = 65536L
+    /** 归档盘剩余低于该值（GB）告警，不足 1GB 升级为严重 */
+    const val HEALTH_DISK_FREE_GB = 5L
+    /** 统计窗口内录制异常次数达到阈值判定「反复异常」 */
+    const val HEALTH_ERROR_LIMIT = 3
+    const val HEALTH_ERROR_WINDOW_SEC = 600L
+    /** 连续刷新失败达到该次数即告警 */
+    const val HEALTH_REFRESH_FAILURE_LIMIT = 3
+    /** 超过该时长没有一次刷新成功即告警（且不小于 3 个刷新周期） */
+    const val HEALTH_REFRESH_STALL_SEC = 180L
+    /** 同一类告警在这个冷却期内只出一次（PC 端 notice.cooldownSec 同口径） */
+    const val HEALTH_COOLDOWN_SEC = 600L
+
     // ------------------------------------------------------------ 房间信息缓存
     // 头像/昵称只是给界面看的，不进归档；但缓存一份，下次开监听/开录制能立刻显示
 

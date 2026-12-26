@@ -99,6 +99,10 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var autoRec by remember { mutableStateOf(Prefs.autoRecord) }
     // 循环监听：下播后是否继续守着等下一场
     var loopOn by remember { mutableStateOf(Prefs.loopListen) }
+    // 健康检查：总开关、停滞自动重启、告警通知（口径与 PC 端 record.health.* 一致）
+    var healthOn by remember { mutableStateOf(Prefs.healthEnabled) }
+    var healthRestartOn by remember { mutableStateOf(Prefs.healthAutoRestart) }
+    var healthNotifyOn by remember { mutableStateOf(Prefs.healthNotify) }
     var pollEdit by remember { mutableStateOf(false) }
     var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
@@ -329,6 +333,51 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         Text(
                             "时长和大小任一条先到就自动封片，换新文件接着录，录制不中断。" +
                                 "改完从下一段开始生效，正在录的这段还按老设置走；点上面几行可以直接改。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            // ---------------- 健康检查 ----------------
+            item { SectionTitle("健康检查") }
+            item {
+                PanelCard {
+                    Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            "健康检查",
+                            "录制启动超时、体积长时间不增长、归档盘空间不足、监听连续刷新失败都会写进运行日志并提醒，和 PC 端同一套判定",
+                            healthOn
+                        ) {
+                            healthOn = it
+                            Prefs.healthEnabled = it
+                        }
+                        RowDivider()
+                        SwitchRow(
+                            "停滞自动重启录制",
+                            "录制文件长时间不增长时自动断开重开一段（每场最多 3 次、间隔 5 分钟）；关掉则只告警不动手",
+                            healthRestartOn
+                        ) {
+                            healthRestartOn = it
+                            Prefs.healthAutoRestart = it
+                        }
+                        RowDivider()
+                        SwitchRow(
+                            "告警发通知",
+                            "警告/严重级别的健康告警额外发一条静音通知，不响铃不震动；关掉只写运行日志",
+                            healthNotifyOn
+                        ) {
+                            healthNotifyOn = it
+                            Prefs.healthNotify = it
+                        }
+                        RowDivider()
+                        Text(
+                            "判定口径与 PC 端一致：开播后 ${Prefs.HEALTH_STARTUP_TIMEOUT_SEC} 秒还没在录算启动超时；" +
+                                "${Prefs.HEALTH_STALL_WINDOW_SEC} 秒内文件增长不足 64KB 算停滞；" +
+                                "归档盘剩余低于 ${Prefs.HEALTH_DISK_FREE_GB}GB 提醒、不足 1GB 升级为严重；" +
+                                "监听连续失败 ${Prefs.HEALTH_REFRESH_FAILURE_LIMIT} 次或 ${Prefs.HEALTH_REFRESH_STALL_SEC} 秒没有一次成功算刷新异常，恢复后会补一条「已恢复」。",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)

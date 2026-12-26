@@ -37,6 +37,8 @@ import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.core.UsageReporter
 import cn.zhangheng.dylive.core.pickFlvBy
 import cn.zhangheng.dylive.core.quietly
+import cn.zhangheng.dylive.health.HealthLevel
+import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.record.Sealer
 import cn.zhangheng.dylive.record.SegmentWriter
 import cn.zhangheng.dylive.record.StopReason
@@ -91,6 +93,9 @@ class MonitorService : Service() {
 
         /** 提醒通知 id 的起点，运行中按 atomic 递增 */
         private const val EVENT_ID = 1002
+
+        /** 健康告警通知 id 的起点，每条 +1，避免被当成同一条的更新 */
+        private const val HEALTH_NOTIFY_BASE = 7300
 
         private const val ACTION_START = "cn.zhangheng.dylive.action.START"
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
@@ -202,6 +207,13 @@ class MonitorService : Service() {
      */
     @Volatile
     private var switchTarget: StreamOption? = null
+
+    /** 健康检查要求重开一段（体积停滞自动重启），由体检协程置位、段循环消费 */
+    @Volatile
+    private var healthRestart = false
+
+    /** 健康告警通知的自增序号 */
+    private var healthNotifySeq = 0
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -396,6 +408,7 @@ class MonitorService : Service() {
     override fun onDestroy() {
         running = false
         setRecordWanted(false)
+        HealthMonitor.stop()
         AppState.monitoring.value = false
         AppState.recording.value = false
         // 兜底再清一次：服务被系统回收/异常退出时，卡片也不该挂着上一场的开播信息
@@ -457,6 +470,15 @@ class MonitorService : Service() {
         )
         restoreRoomInfo(rid)
         updateNotification()
+        // 健康检查：与监听同生命周期。协程照常起，开关在体检时读 Prefs，
+        // 所以在设置里开关它立刻生效，不用重开监听
+        HealthMonitor.start(scope, onRestartRecording = ::restartRecordingByHealth, notify = ::notifyHealth)
+        if (Prefs.healthEnabled) {
+            AppState.log(
+                "健康检查已开启：录制启动/停滞/反复异常、磁盘空间、监听刷新，" +
+                    "每 ${Prefs.HEALTH_TICK_SEC} 秒体检一次"
+            )
+        }
 
         var failCount = 0
         var liveLogged = false
@@ -501,6 +523,8 @@ class MonitorService : Service() {
             val r = DouyinResolver.resolve(rid)
             // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
             AppState.lastRefreshAt.value = System.currentTimeMillis()
+            // 健康检查的「监听刷新」统计：retryable 才算这一轮没刷成
+            if (r.retryable) HealthMonitor.noteRefreshFail(r.error ?: "未知原因") else HealthMonitor.noteRefreshOk()
             // 首轮结果到手，补发「开始监听」（带昵称 + 房间号）；之后每轮都是空操作
             flushStatPending(r)
             if (r.living && r.streams.isNotEmpty()) {
@@ -604,6 +628,7 @@ class MonitorService : Service() {
         }
         AppState.monitoring.value = false
         AppState.aRouteFailed.value = false
+        HealthMonitor.stop()
     }
 
     // ---------------------------------------------------------------- 录制
@@ -677,6 +702,10 @@ class MonitorService : Service() {
                 delay(Prefs.pollDelay())
                 if (!running || !recordWanted || switchTarget != null) return
                 val rr = DouyinResolver.resolve(webRid)
+                // 录制期间主循环是不刷新的（都在这条协程里），这一路的探测同样算「监听刷新」，
+                // 否则录制一长健康检查会误报「长时间没有刷新成功」
+                if (rr.retryable) HealthMonitor.noteRefreshFail(rr.error ?: "未知原因")
+                else HealthMonitor.noteRefreshOk()
                 // 协程可能已被本段结束时取消：别让老结果去改下一段的状态
                 if (!currentCoroutineContext().isActive) return
                 if (!rr.living || rr.streams.isEmpty()) {
@@ -742,6 +771,8 @@ class MonitorService : Service() {
             AppState.log("开始第 $seg 段：${Quality.zh(opt.quality)}")
 
             switchTarget = null
+            // 每一段真正开始都通知一次健康检查：体积基线据此重建（换段/换画质/重连都算新的一路）
+            HealthMonitor.noteSegmentStart()
             // 兜底地址没有档位可比，跳过画质检测
             val watcher = if (opt.quality == MANUAL_QUALITY) null
             else scope.launch(Dispatchers.IO) { watchQuality(opt.quality) }
@@ -755,6 +786,9 @@ class MonitorService : Service() {
 
             if (file.length() > 200_000) sealAsync(file) else file.delete()
 
+            // 健康检查的「反复异常」统计：只有真正的断流/拉流失败才算，画质切换与分段封片不算
+            if (switch == null && reason == StopReason.NETWORK_ERROR) HealthMonitor.noteRecordError()
+
             // 画质切换：不是断流，不占重连次数、不退避，直接换新地址接着录
             if (switch != null) {
                 fails = 0
@@ -766,6 +800,26 @@ class MonitorService : Service() {
                 AppState.log(
                     "录制画质已切换【${Quality.zh(opt.quality)} >> ${Quality.zh(switch.quality)}】，结束当前段并重新开始"
                 )
+                continue
+            }
+
+            // 健康检查判定「录制停滞」：主动断开按停滞处理，不占断流重连次数，重取地址后接着录
+            if (healthRestart) {
+                healthRestart = false
+                fails = 0
+                if (!running || !recordWanted) break
+                AppState.log("健康检查：录制停滞，已断开当前段并重新取地址")
+                sleepOrNetwork(2_000L)
+                if (!running || !recordWanted) break
+                val rh = DouyinResolver.resolve(webRid)
+                if (rh.living && rh.streams.isNotEmpty()) {
+                    current = rh.streams.pickFlvBy(Prefs.recQuality) ?: current
+                    AppState.quality.value = Quality.zh(current.quality)
+                    AppState.aRouteFailed.value = false
+                } else if (rh.retryable) {
+                    AppState.aRouteFailed.value = true
+                    AppState.log("健康检查重取地址失败：${rh.error}")
+                }
                 continue
             }
 
@@ -1163,6 +1217,40 @@ class MonitorService : Service() {
      * 1. 声音和震动不能只靠通知渠道——小米上渠道配了铃声/震动照样不响，所以这里自己播；
      * 2. 同一条通知 id 反复更新，ROM 不会再弹横幅，所以每次提醒都换一个新 id。
      */
+    /** 健康检查判定「录制停滞」时调用：置位 + 断掉当前拉流，段循环会按停滞重启收尾 */
+    private fun restartRecordingByHealth() {
+        if (!running || !recordWanted) return
+        healthRestart = true
+        quietly { activeCall?.cancel() }
+    }
+
+    /**
+     * 健康告警通知：走「无声」渠道，只提醒不响铃不震动——健康告警不是直播事件，
+     * 不该和开播提醒抢注意力；每条用新 id，免得被系统当成上一条的更新。
+     */
+    private fun notifyHealth(level: HealthLevel, title: String, detail: String) {
+        if (!Prefs.healthNotify) return
+        quietly {
+            val open = PendingIntent.getActivity(
+                this, 5, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            healthNotifySeq = (healthNotifySeq + 1) % 1000
+            val n = NotificationCompat.Builder(this, CH_EVENT_MUTE)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle(title)
+                .setContentText(detail)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setWhen(System.currentTimeMillis())
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(HEALTH_NOTIFY_BASE + healthNotifySeq, n)
+        }
+    }
+
     private fun notifyEvent(live: Boolean) {
         if (!running || stopping) return
         if (live && !Prefs.notifyLive) return
