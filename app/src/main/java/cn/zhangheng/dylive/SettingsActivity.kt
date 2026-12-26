@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.UsageReporter
 import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
@@ -91,6 +92,9 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var segMb by remember { mutableIntStateOf(Prefs.segMb) }
     // 监听刷新间隔（秒）
     var pollSec by remember { mutableIntStateOf(Prefs.pollSec) }
+    // 录制画质档位（HIGH/MIDDLE/LOW）与它的单选弹窗
+    var recQ by remember { mutableStateOf(Prefs.recQuality) }
+    var recPick by remember { mutableStateOf(false) }
     // 开播自动录制
     var autoRec by remember { mutableStateOf(Prefs.autoRecord) }
     // 循环监听：下播后是否继续守着等下一场
@@ -143,7 +147,7 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         Text("设置", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "开播提醒 · 录制分段 · 存储权限",
+                            "开播提醒 · 录制画质 · 存储权限",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             maxLines = 1,
@@ -302,18 +306,29 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
-            // ---------------- 录制分段 ----------------
-            item { SectionTitle("录制分段") }
+            // ---------------- 录制（画质 + 分段） ----------------
+            item { SectionTitle("录制") }
             item {
                 PanelCard {
                     Column(Modifier.fillMaxWidth()) {
+                        InfoRow("录制画质", RecQuality.of(recQ).label, null) { recPick = true }
+                        RowDivider()
                         InfoRow("单段时长", "$segMin 分钟", null) { segEdit = "min" }
                         RowDivider()
                         InfoRow("单段大小", "$segMb MB", null) { segEdit = "mb" }
                         RowDivider()
                         Text(
+                            "录制画质按清晰度从高到低取第几档：最高=第一档，中等=中间档（偶数档偏下），最低=最后一档，和 PC 端一致。" +
+                                "录制中会盯着接口返回的档位，连续 ${Prefs.REC_QUALITY_CONFIRM} 个刷新周期都对上才换档重开一段，" +
+                                "避免抖音档位抖动把一场切碎；在这里改了档位则立刻生效。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        )
+                        RowDivider()
+                        Text(
                             "时长和大小任一条先到就自动封片，换新文件接着录，录制不中断。" +
-                                "改完从下一段开始生效，正在录的这段还按老设置走；点上面两行可以直接改。",
+                                "改完从下一段开始生效，正在录的这段还按老设置走；点上面几行可以直接改。",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -508,6 +523,20 @@ private fun SettingsScreen(onExit: () -> Unit) {
         )
     }
 
+    // 录制画质：最高 / 中等 / 最低，像 PC 端 record.quality 一样单选，点完立刻写盘
+    if (recPick) {
+        QualityDialog(
+            current = recQ,
+            onDismiss = { recPick = false },
+            onPick = { q ->
+                recQ = q.key
+                Prefs.recQuality = q.key
+                recPick = false
+                Toast.makeText(ctx, "录制画质已设为「${q.label}」", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     // 接口地址手填：留空就回到自动（从 config.json 拉），填了就直接用这个根地址
     if (baseEdit) {
         TextDialog(
@@ -540,6 +569,55 @@ private fun SettingsScreen(onExit: () -> Unit) {
             }
         )
     }
+}
+
+/**
+ * 录制画质单选弹窗：最高 / 中等 / 最低，与 PC 端 record.quality 同一套档位。
+ * 点一项立即生效，不点「确定」，跟分段数值那种要填数字的弹窗不一样。
+ */
+@Composable
+private fun QualityDialog(
+    current: String,
+    onDismiss: () -> Unit,
+    onPick: (RecQuality) -> Unit
+) {
+    val now = RecQuality.of(current)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("录制画质", fontSize = 14.sp, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                RecQuality.values().forEach { q ->
+                    val on = q == now
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onPick(q) }
+                            .padding(horizontal = 8.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            q.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                            color = if (on) Panel.Primary else Panel.Text,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (on) Text("✓", fontSize = 13.sp, color = Panel.Primary)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "按清晰度从高到低取第几档：最高=第一档，中等=中间档（偶数档偏下），最低=最后一档。" +
+                        "正在录制时改，会立刻换到新档重开一段。",
+                    fontSize = 9.sp,
+                    color = Panel.Muted
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
 }
 
 /** 数字输入弹窗：只收数字，落在 [min, max] 区间内才能确定；max 不传就是不设上限 */

@@ -67,6 +67,17 @@ object Prefs {
     const val SEG_MIN_FLOOR = 1
     const val SEG_MB_FLOOR = 1
 
+    /** 录制画质档位：HIGH/MIDDLE/LOW，对应 PC 端 record.quality，默认「最高」 */
+    var recQuality: String
+        get() = sp.getString("record_quality", RecQuality.HIGH.key) ?: RecQuality.HIGH.key
+        set(v) = sp.edit().putString("record_quality", v).apply()
+
+    /**
+     * 画质切换确认次数：候选档位连续这么多个监听周期都一致才真切，
+     * 与 PC 端 QUALITY_SWITCH_CONFIRM_COUNT 一致；设置页的说明文字也用这个数。
+     */
+    const val REC_QUALITY_CONFIRM = 3
+
     // ------------------------------------------------------------ 开播 / 下播提醒
 
     /** 开播自动录制：监听中检测到开播就直接开录，不用手动点 */

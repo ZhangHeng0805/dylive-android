@@ -134,6 +134,8 @@ object AppState {
         coverUrl.value = ""
         cover.value = null
         coverPath.value = null
+        // 这一场的「更新于」也一并清掉：卡片既然写着等待下一场，就别挂上一场的刷新时间
+        lastRefreshAt.value = 0L
     }
 
     /**
@@ -160,5 +162,7 @@ object AppState {
         cover.value = null
         coverPath.value = null
         manualUrl.set(null)
+        // 停止监听后不再刷新，卡片上也不该再显示上一次的「更新于」
+        lastRefreshAt.value = 0L
     }
 }

@@ -21,6 +21,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import cn.zhangheng.dylive.MainActivity
@@ -30,9 +31,11 @@ import cn.zhangheng.dylive.core.FlvProbe
 import cn.zhangheng.dylive.core.Http
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
+import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.core.UsageReporter
+import cn.zhangheng.dylive.core.pickFlvBy
 import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.record.Sealer
 import cn.zhangheng.dylive.record.SegmentWriter
@@ -45,7 +48,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -98,6 +103,16 @@ class MonitorService : Service() {
 
         private const val MAX_RETRY = 10
         private const val BUF_SIZE = 256 * 1024
+
+        /** 兜底取流地址没有档位，用这个假档位名，画质检测跳过它 */
+        private const val MANUAL_QUALITY = "manual"
+
+        /**
+         * 画质切换确认次数：候选档位要连续这么多个监听周期都一致才真切，
+         * 避免抖音实时档位抖动（原画、蓝光来回出现）把一场直播切成一堆小文件。
+         * 与 PC 端 MonitorMain.QUALITY_SWITCH_CONFIRM_COUNT 一致。
+         */
+        private const val QUALITY_CONFIRM = Prefs.REC_QUALITY_CONFIRM
 
         fun start(ctx: Context) {
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_START)
@@ -179,6 +194,14 @@ class MonitorService : Service() {
 
     @Volatile
     private var activeCall: Call? = null
+
+    /**
+     * 录制中检测到的换档目标：画质检测协程写它、并把当前拉流断掉，
+     * 这一段收尾封片后由 recordSession 统一「换新地址重开一段」，与 PC 端
+     * 「结束当前录制并重新开始」是同一个动作，只是安卓这边先封片成文件。
+     */
+    @Volatile
+    private var switchTarget: StreamOption? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -499,7 +522,10 @@ class MonitorService : Service() {
                 AppState.totalUser.value = r.totalUser
                 AppState.likes.value = r.likeCount
                 AppState.living.value = true
-                AppState.quality.value = Quality.zh(r.streams.first().quality)
+                // 清晰度按「录制画质」档位显示，跟实际会录的那一路是同一个档（PC 端显示录制清晰度）
+                AppState.quality.value = Quality.zh(
+                    (r.streams.pickFlvBy(Prefs.recQuality) ?: r.streams.first()).quality
+                )
                 if (!liveLogged) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的；开录后会被录制开始时间覆盖
                     AppState.startAt.value = System.currentTimeMillis()
@@ -621,11 +647,11 @@ class MonitorService : Service() {
         downloadCover(first?.coverUrl.orEmpty(), Archive.coverFile(dir, base), nick)
 
         var current: StreamOption? = when {
-            manualUrl != null -> StreamOption("manual", manualUrl, false)
-            else -> first?.streams?.firstOrNull()
+            manualUrl != null -> StreamOption(MANUAL_QUALITY, manualUrl, false)
+            else -> first?.streams?.pickFlvBy(Prefs.recQuality)
         }
         if (current == null) {
-            AppState.log("没有可用地址，放弃本场")
+            AppState.log("接口本轮未给 flv 地址（只有 hls），稍后重试")
             logFile = null
             AppState.sessionDir.value = null
             return
@@ -633,6 +659,78 @@ class MonitorService : Service() {
 
         var seg = 0
         var fails = 0
+        // 画质切换候选状态，跨段保留（等同 PC 端 MonitorMain 的 pendingDefinition / appliedQuality）
+        var pendQ: String? = null
+        var pendCount = 0
+        var applied = Prefs.recQuality
+
+        /**
+         * 录制中盯「应录画质」有没有变，对应 PC 端 MonitorMain.ensureRecorder 里那套检测：
+         * 候选连续 [QUALITY_CONFIRM] 轮一致才真切，避免抖音实时档位抖动（原画/蓝光来回）把一场切碎；
+         * 用户自己改了录制画质档位则立即切，不走复验。每轮顺带把在线/总观看/点赞刷一次，
+         * 录制中面板的数字也就跟着走了，不会一直停在开录那一刻。
+         */
+        suspend fun watchQuality(curQ: String) {
+            AppState.log("画质检测已开启：每 ${Prefs.pollSec} 秒校验一次，当前录【${Quality.zh(curQ)}】")
+            var miss = 0
+            while (running && recordWanted && switchTarget == null) {
+                delay(Prefs.pollDelay())
+                if (!running || !recordWanted || switchTarget != null) return
+                val rr = DouyinResolver.resolve(webRid)
+                // 协程可能已被本段结束时取消：别让老结果去改下一段的状态
+                if (!currentCoroutineContext().isActive) return
+                if (!rr.living || rr.streams.isEmpty()) {
+                    // 录制中这一路接口偶尔会被限流/抖动，不当成下播，也不刷屏，隔几次记一条
+                    miss++
+                    if (miss == 1 || miss % 10 == 0) {
+                        AppState.log("画质检测暂不可用（第 $miss 次）：${rr.error ?: "无流地址"}")
+                    }
+                    continue
+                }
+                miss = 0
+                if (rr.userCount.isNotBlank()) AppState.online.value = rr.userCount
+                if (rr.totalUser.isNotBlank()) AppState.totalUser.value = rr.totalUser
+                if (rr.likeCount > 0) AppState.likes.value = rr.likeCount
+
+                val want = Prefs.recQuality
+                val expected = rr.streams.pickFlvBy(want) ?: continue
+                if (expected.quality == curQ) {
+                    pendQ = null
+                    pendCount = 0
+                    continue
+                }
+                if (want != applied) {
+                    // 手动改档：立即生效，和 PC 端 qualityChangedByUser 同义
+                    applied = want
+                    AppState.log("录制画质设置改为【${RecQuality.of(want).label}】，立即切换")
+                    switchTarget = expected
+                    quietly { activeCall?.cancel() }
+                    return
+                }
+                if (pendQ != expected.quality) {
+                    pendQ = expected.quality
+                    pendCount = 0
+                    AppState.log(
+                        "录制画质候选变更为【${Quality.zh(expected.quality)}】，" +
+                            "每 ${Prefs.pollSec} 秒校验一次，需连续 $QUALITY_CONFIRM 次一致"
+                    )
+                    continue
+                }
+                pendCount++
+                if (pendCount < QUALITY_CONFIRM) {
+                    AppState.log(
+                        "录制画质候选【${Quality.zh(expected.quality)}】校验 $pendCount/$QUALITY_CONFIRM 次一致，继续观察"
+                    )
+                    continue
+                }
+                AppState.log(
+                    "录制画质候选【${Quality.zh(expected.quality)}】连续 $QUALITY_CONFIRM 次校验一致，确认切换"
+                )
+                switchTarget = expected
+                quietly { activeCall?.cancel() }
+                return
+            }
+        }
 
         while (running && recordWanted) {
             val opt = current ?: break
@@ -640,13 +738,36 @@ class MonitorService : Service() {
             val file = Archive.segmentFile(dir, base, seg)
             AppState.status.value = "录制中（第 $seg 段）"
             AppState.recording.value = true
+            AppState.quality.value = Quality.zh(opt.quality)
             AppState.log("开始第 $seg 段：${Quality.zh(opt.quality)}")
 
+            switchTarget = null
+            // 兜底地址没有档位可比，跳过画质检测
+            val watcher = if (opt.quality == MANUAL_QUALITY) null
+            else scope.launch(Dispatchers.IO) { watchQuality(opt.quality) }
+
             val reason = streamToFile(opt, file)
+            watcher?.cancel()
             val sizeMb = file.length() / 1024 / 1024
-            AppState.log("第 $seg 段结束：$reason，${sizeMb}MB")
+            val switch = switchTarget
+            switchTarget = null
+            AppState.log("第 $seg 段结束：${if (switch != null) "画质切换" else reason}，${sizeMb}MB")
 
             if (file.length() > 200_000) sealAsync(file) else file.delete()
+
+            // 画质切换：不是断流，不占重连次数、不退避，直接换新地址接着录
+            if (switch != null) {
+                fails = 0
+                pendQ = null
+                pendCount = 0
+                applied = Prefs.recQuality
+                current = switch
+                AppState.quality.value = Quality.zh(switch.quality)
+                AppState.log(
+                    "录制画质已切换【${Quality.zh(opt.quality)} >> ${Quality.zh(switch.quality)}】，结束当前段并重新开始"
+                )
+                continue
+            }
 
             if (!running) break
             if (!recordWanted) break
@@ -667,7 +788,7 @@ class MonitorService : Service() {
 
             val retryManual = AppState.takeStreamUrl()
             if (retryManual != null) {
-                current = StreamOption("manual", retryManual, false)
+                current = StreamOption(MANUAL_QUALITY, retryManual, false)
                 AppState.aRouteFailed.value = false
                 delay(waitMs)
                 continue
@@ -677,7 +798,7 @@ class MonitorService : Service() {
             if (!running || !recordWanted) break
             val r = DouyinResolver.resolve(webRid)
             if (r.living && r.streams.isNotEmpty()) {
-                current = r.streams.first()
+                current = r.streams.pickFlvBy(Prefs.recQuality) ?: r.streams.first()
                 AppState.quality.value = Quality.zh(current.quality)
                 AppState.aRouteFailed.value = false
             } else if (r.retryable) {
@@ -791,6 +912,7 @@ class MonitorService : Service() {
 
             val call = Http.mediaClient.newCall(req)
             activeCall = call
+            Log.i("DyLive", "拉流 ${opt.quality} hls=${opt.isHls} ${opt.url.substringAfter("//").take(70)}")
             var reason = StopReason.NETWORK_ERROR
             // 本段起算点：本场已录时长 = 之前各段的 recAccMs + 这一段写了多久
             val recBase = recAccMs
@@ -799,6 +921,7 @@ class MonitorService : Service() {
 
             try {
                 call.execute().use { resp ->
+                    Log.i("DyLive", "拉流响应 HTTP ${resp.code} ct=${resp.header("Content-Type")}")
                     if (!resp.isSuccessful) {
                         AppState.log("拉流失败：HTTP ${resp.code}")
                         return@use
@@ -813,7 +936,8 @@ class MonitorService : Service() {
                             val n = try {
                                 input.read(buf)
                             } catch (e: Exception) {
-                                AppState.log("读流中断：${e.javaClass.simpleName}")
+                                // 画质切换是自己 cancel 掉的，别当成断流报错
+                                if (switchTarget == null) AppState.log("读流中断：${e.javaClass.simpleName}")
                                 -1
                             }
                             if (n <= 0) break
@@ -836,10 +960,14 @@ class MonitorService : Service() {
                             }
                         }
                         if (!running || !recordWanted) reason = StopReason.STOPPED
+                        Log.i("DyLive", "读流结束：已写 ${writer.bytes}B，reason=$reason")
                     }
                 }
             } catch (e: Exception) {
-                if (running) {
+                Log.i("DyLive", "拉流异常：${e.javaClass.name}: ${e.message}")
+                if (switchTarget != null) {
+                    // 画质切换主动断流：既不算断流失败，也不写停止
+                } else if (running) {
                     AppState.log("拉流异常：${e.message}")
                 } else {
                     reason = StopReason.STOPPED
@@ -850,6 +978,7 @@ class MonitorService : Service() {
                 recAccMs = recBase + (System.currentTimeMillis() - segStart).coerceAtLeast(0)
                 AppState.recMs.value = recAccMs
             }
+            if (switchTarget != null) reason = StopReason.QUALITY_SWITCH
             reason
         }
 

@@ -8,6 +8,9 @@ enum class StopReason {
     /** 网络/断流，需要重新取地址再续录 */
     NETWORK_ERROR,
 
+    /** 检测到录制画质档位变了，正常收尾换档重录（不是断流，不算失败、不退避） */
+    QUALITY_SWITCH,
+
     /** 用户点了停止 */
     STOPPED
 }
