@@ -116,6 +116,27 @@ object AppState {
     fun takeStreamUrl(): String? = manualUrl.getAndSet(null)
 
     /**
+     * 本场结束（主播下播）但还要继续守着等下一场时，清掉这一场的实时数据：
+     * 开始时间 / 在线 / 总观看 / 点赞 / 清晰度 / 流规格 / 已录字节 / 本场目录 / 封面。
+     * 不动 living / recordWanted / 标题 / 昵称 / 头像 ——「接着等下一场」的意图和房间信息要留着，
+     * 否则卡片挂着上一场的数字，看着像还在播。
+     */
+    fun clearSessionInfo() {
+        online.value = "-"
+        totalUser.value = ""
+        likes.value = 0L
+        quality.value = "-"
+        spec.value = StreamSpec()
+        startAt.value = 0L
+        bytes.value = 0L
+        recMs.value = 0L
+        sessionDir.value = null
+        coverUrl.value = ""
+        cover.value = null
+        coverPath.value = null
+    }
+
+    /**
      * 停止监听后清空「开播信息」：开始时间 / 当前在线 / 清晰度 / 标题 / 封面 / 本场目录 / 已录字节。
      * 只留主播昵称和头像（那是缓存的房间信息，不是这一场的直播状态），
      * 否则卡片会挂着上一场的数字，看着像还在播。

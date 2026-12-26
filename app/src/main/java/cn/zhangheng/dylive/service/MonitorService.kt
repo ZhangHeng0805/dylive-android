@@ -545,6 +545,8 @@ class MonitorService : Service() {
                     wasLiving = false
                     // 下播了，这一场结束：之前手动停录的抑制也一起清掉，下次开播照常自动录
                     autoRecBlocked = false
+                    // 上一场的在线/点赞/开始时间/流规格/封面都得清掉，否则「等待开播」还挂着这一场的数字
+                    AppState.clearSessionInfo()
                     notifyEvent(false)
                     // 没开「循环监听」：这一场播完就收工，不再干等下一场（PC 端 record.isLoop=false 同义）
                     if (!Prefs.loopListen) {
@@ -685,6 +687,8 @@ class MonitorService : Service() {
             } else {
                 AppState.aRouteFailed.value = false
                 AppState.log("已下播，结束本场（${r.error ?: "未开播"}）")
+                // 本场到此为止：实时数据先清掉，别让「等待开播」还挂着这一场的在线/点赞/规格
+                AppState.clearSessionInfo()
                 break
             }
         }
