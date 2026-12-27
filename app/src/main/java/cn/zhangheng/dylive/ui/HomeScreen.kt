@@ -194,22 +194,28 @@ fun HomeScreen() {
         return false
     }
 
+    // 页头胶囊按"所有房间"聚合：有房间在录就是录制中（多路时带路数），
+    // 不能只看聚焦房间——不然一屋子在录、页头却写「已停止」，看着像服务挂了
+    val recCount = rooms.count { it.recording }
+    val anyLive = rooms.any { it.living }
+    val anyMon = rooms.any { it.monitoring }
     val statusText = when {
-        recording -> "录制中"
-        living -> "直播中"
-        monitoring -> "监听中"
+        recCount > 1 -> "录制中 · $recCount 路"
+        recCount == 1 -> "录制中"
+        anyLive -> "直播中"
+        anyMon -> "监听中"
         else -> "已停止"
     }
     val statusColor = when {
-        recording -> Panel.Danger
-        living -> Panel.Ok
-        monitoring -> Panel.Primary
+        recCount > 0 -> Panel.Danger
+        anyLive -> Panel.Ok
+        anyMon -> Panel.Primary
         else -> Panel.Muted
     }
     val statusBg = when {
-        recording -> Panel.SoftDanger
-        living -> Panel.SoftOk
-        monitoring -> Panel.SoftPrimary
+        recCount > 0 -> Panel.SoftDanger
+        anyLive -> Panel.SoftOk
+        anyMon -> Panel.SoftPrimary
         else -> Panel.SoftGray
     }
 
