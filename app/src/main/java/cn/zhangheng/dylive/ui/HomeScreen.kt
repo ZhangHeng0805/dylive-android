@@ -1316,23 +1316,39 @@ private fun RoomCard(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        nick,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Panel.Text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    // 状态胶囊跟昵称同一行（和 PC 卡片一致）：手机窄屏上右侧只留三个小按钮，
+                    // 房间号才有地方完整显示，不会被胶囊挤成「5419762…」
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            nick,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Panel.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        when {
+                            recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
+                            recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
+                            living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
+                            monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
+                            else -> Tag("● 未监听", Panel.Muted, Panel.SoftGray, 9)
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Tag("抖音", Panel.Sub, Panel.SoftGray, 9)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "房间 ${rid.ifBlank { "-" }}",
-                            fontSize = 9.sp,
-                            color = Panel.Muted,
-                            maxLines = 1
+                            "房间 ${rid.ifBlank { "—" }}",
+                            fontSize = 10.sp,
+                            color = Panel.Sub,
+                            maxLines = 1,
+                            // 没有 weight 时在窄屏上会被旁边的胶囊挤没，房间号是硬信息，必须让出来
+                            modifier = Modifier.weight(1f, fill = false),
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Spacer(Modifier.height(3.dp))
@@ -1348,19 +1364,12 @@ private fun RoomCard(
                         maxLines = 1
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 Row(
                     modifier = Modifier.align(Alignment.CenterVertically),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    when {
-                        recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
-                        recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
-                        living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
-                        monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
-                        else -> Tag("● 未监听", Panel.Muted, Panel.SoftGray, 9)
-                    }
-                    Spacer(Modifier.width(6.dp))
+                    // 状态胶囊已经上移到昵称行，这里只放刷新 / 设置 / 移除三个小按钮
                     // 手动刷新：和 PC 端 badge 里那个小刷新按钮一个位置、一个手感
                     Box(
                         modifier = Modifier
