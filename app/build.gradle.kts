@@ -12,8 +12,8 @@ android {
         applicationId = "cn.zhangheng.dylive"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 120
+        versionName = "1.2.0"
     }
 
     buildTypes {

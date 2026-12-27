@@ -118,6 +118,8 @@ fun HomeScreen() {
     var healthOpen by remember { mutableStateOf(false) }
     var healthRid by remember { mutableStateOf("") }
     var settingsRid by remember { mutableStateOf("") }
+    // 待确认移除的房间（空串 = 不弹确认）
+    var removeRid by remember { mutableStateOf("") }
 
     // 多房间：卡片区直接按这份列表渲染，几张卡片就是几个房间
     val rooms by SessionHub.rooms.collectAsState()
@@ -239,6 +241,16 @@ fun HomeScreen() {
         ) {
             item { Spacer(Modifier.height(10.dp)) }
 
+            // ---------------- 顶部统计（监听房间 / 正在直播 / 正在录制）----------------
+            // 三个数字按「所有房间」算，放在一张卡里一行排开：比三张卡省一半高度，窄屏也不会折行
+            item {
+                StatBar(
+                    monitoring = rooms.count { it.monitoring },
+                    living = rooms.count { it.living },
+                    recording = rooms.count { it.recording }
+                )
+            }
+
             // ---------------- 工具条 ----------------
             item {
                 PanelCard {
@@ -359,8 +371,9 @@ fun HomeScreen() {
                     },
                     onOpenSettings = { settingsRid = st.rid },
                     onRemoveRoom = {
-                        // 移除 = 停掉这个房间并把它从列表里拿掉（未监听态才给这个入口）
-                        MonitorService.removeRoom(ctx, st.rid)
+                        // 移除 = 停掉这个房间并把它从列表里拿掉（未监听态才给这个入口）；
+                        // 先弹一次确认，别让人手滑点掉一个已经配好频率/自动录制的卡片
+                        removeRid = st.rid
                     },
                     onRefresh = refresh@{
                         if (refreshing) return@refresh
@@ -727,6 +740,84 @@ fun HomeScreen() {
             onDismiss = { healthOpen = false }
         )
     }
+
+    // 移除房间的二次确认：把会丢什么写清楚（房间设置、风控计数一起没了）
+    val removeRoom = rooms.firstOrNull { it.rid == removeRid }
+    if (removeRoom != null) {
+        AlertDialog(
+            onDismissRequest = { removeRid = "" },
+            title = { Text("移除这个直播间？") },
+            text = {
+                Text(
+                    "${removeRoom.nick.ifBlank { "房间 ${removeRoom.rid}" }}（房间 ${removeRoom.rid}）\n\n" +
+                        "移除后这个房间的监听频率、循环监听、开播自动录制这些设置会一起清掉，" +
+                        "录像文件不受影响（仍在归档目录里）。\n" +
+                        "想留个记录的话，下次可以不移除，只点「停止监听」。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        MonitorService.removeRoom(ctx, removeRoom.rid)
+                        removeRid = ""
+                    }
+                ) { Text("移除", color = Panel.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeRid = "" }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/**
+ * 顶部三格统计：监听房间 / 正在直播 / 正在录制。
+ * 三张独立卡并排太占高度（窄屏还会把标签挤成省略号），改成一张卡里三列 + 竖分隔线，
+ * 数字在上（是 0 就压成灰色，别用彩色假装有动静），标签在下。
+ */
+@Composable
+private fun StatBar(monitoring: Int, living: Int, recording: Int) {
+    PanelCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatCell("监听房间", monitoring, Panel.Primary, Modifier.weight(1f))
+            StatDivider()
+            StatCell("正在直播", living, Panel.Ok, Modifier.weight(1f))
+            StatDivider()
+            StatCell("正在录制", recording, Panel.Danger, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: Int, fg: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "$value",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (value > 0) fg else Panel.Muted
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(label, fontSize = 9.sp, color = Panel.Muted, maxLines = 1)
+    }
+}
+
+@Composable
+private fun StatDivider() {
+    Box(
+        Modifier
+            .width(1.dp)
+            .height(26.dp)
+            .background(Panel.Line)
+    )
 }
 
 /** 房间分区标题：圆点 + 组名 + 健康胶囊 + 「x / 上限 个房间」 */

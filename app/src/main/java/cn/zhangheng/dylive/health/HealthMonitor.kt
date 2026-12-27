@@ -478,7 +478,7 @@ class HealthMonitor(
             reason = if (refreshConsec > 0 || failing) refreshLastError else ""
         )
 
-        val checks = listOf(record, riskCheck(), refresh)
+        val checks = listOf(record, riskCheck(), diskCheck(), refresh)
         val weight = mapOf("off" to 0, "ok" to 1, "warn" to 2, "error" to 3)
         val level = checks.maxByOrNull { weight[it.level] ?: 0 }?.level ?: "off"
         val warnCount = checks.count { it.level == "warn" }
@@ -549,7 +549,53 @@ class HealthMonitor(
         )
     }
 
-    /** 总开关关掉时的快照：三项都是「未启用」 */
+    /**
+     * 磁盘：归档盘剩余空间。和 [checkDisk] 用同一个阈值（低于 1GB 判严重、低于设置值判需关注），
+     * 只是这里把数字摊开给人看，告警那条仍然按冷却发。
+     */
+    private fun diskCheck(): Check {
+        val free = runCatching { Archive.root().usableSpace }.getOrDefault(-1L)
+        val thresholdGb = Prefs.HEALTH_DISK_FREE_GB
+        val freeMb = if (free > 0L) free / 1024 / 1024 else 0L
+        val level = when {
+            free <= 0L -> "off"
+            free < GB -> "error"
+            free < thresholdGb * GB -> "warn"
+            else -> "ok"
+        }
+        val short = when {
+            level == "off" -> "未知"
+            free < GB -> "仅剩 ${freeMb}MB"
+            free < thresholdGb * GB -> "剩 ${freeMb}MB"
+            else -> "剩 ${free / GB}GB"
+        }
+        val tip = when (level) {
+            "off" -> "读不到归档目录的剩余空间"
+            "error" -> "归档目录只剩 ${freeMb}MB（不足 1GB），录制随时可能中断，请立即清理"
+            "warn" -> "归档目录只剩 ${freeMb}MB，低于设置里的 ${thresholdGb}GB 阈值，建议清理"
+            else -> "归档目录剩余 ${free / GB}GB，足够继续录制"
+        }
+        return Check(
+            id = "disk",
+            name = "磁盘",
+            icon = "▤",
+            level = level,
+            short = short,
+            tip = tip,
+            details = listOf(
+                "归档目录" to runCatching { Archive.root().absolutePath }.getOrDefault("-"),
+                "剩余空间" to when {
+                    free <= 0L -> "未知"
+                    free < GB -> "${freeMb}MB"
+                    else -> "${free / GB}GB"
+                },
+                "告警阈值" to "${thresholdGb}GB（不足 1GB 判严重）"
+            ),
+            reason = if (level == "error" || level == "warn") tip else ""
+        )
+    }
+
+    /** 总开关关掉时的快照：四项都是「未启用」 */
     private fun disabledAt(now: Long): Snapshot {
         val state = input()
         val off = { id: String, name: String, icon: String ->
@@ -560,7 +606,8 @@ class HealthMonitor(
             summary = "检查未启用",
             reason = "",
             checks = listOf(
-                off("record", "录制", "▣"), off("risk", "风控", "⚠"), off("refresh", "刷新", "↻")
+                off("record", "录制", "▣"), off("risk", "风控", "⚠"),
+                off("disk", "磁盘", "▤"), off("refresh", "刷新", "↻")
             ),
             checkedAt = now,
             living = state.living,
