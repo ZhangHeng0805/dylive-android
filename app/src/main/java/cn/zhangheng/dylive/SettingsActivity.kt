@@ -59,7 +59,6 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.UsageReporter
-import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
 import cn.zhangheng.dylive.ui.PanelCard
@@ -354,8 +353,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
                         ) {
                             healthOn = it
                             Prefs.healthEnabled = it
-                            // 首页的健康条/总览立刻跟着变，不用等下一个 15 秒体检周期
-                            HealthMonitor.publishNow()
+                            // 判断口径即时生效：房间的会话下一轮体检（最长 15 秒）就按新开关来
+                            // 多房间后没有全局单挂了，没法在这里"立刻照一张"
                         }
                         RowDivider()
                         SwitchRow(

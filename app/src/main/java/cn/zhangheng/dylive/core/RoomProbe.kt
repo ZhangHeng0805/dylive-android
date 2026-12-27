@@ -22,16 +22,21 @@ object RoomProbe {
         var ok = false
         quietly {
             val r = DouyinResolver.resolve(rid)
+            SessionHub.ensure(rid)
             if (r.nickName.isNotBlank()) {
-                AppState.nickName.value = r.nickName
+                SessionHub.patch(rid) { it.copy(nick = r.nickName) }
                 Prefs.saveRoomInfo(rid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(rid) })
                 syncRecentNick(rid, r.nickName)
             }
-            if (r.avatarUrl.isNotBlank()) fetchBitmap(r.avatarUrl)?.let { AppState.avatar.value = it }
-            if (r.coverUrl.isNotBlank()) fetchBitmap(r.coverUrl)?.let { AppState.cover.value = it }
+            if (r.avatarUrl.isNotBlank()) {
+                fetchBitmap(r.avatarUrl)?.let { bmp -> SessionHub.patch(rid) { it.copy(avatar = bmp) } }
+            }
+            if (r.coverUrl.isNotBlank()) {
+                fetchBitmap(r.coverUrl)?.let { bmp -> SessionHub.patch(rid) { it.copy(cover = bmp) } }
+            }
             ok = true
         }
-        AppState.lastRefreshAt.value = System.currentTimeMillis()
+        SessionHub.patch(rid) { it.copy(lastRefreshAt = System.currentTimeMillis()) }
         ok
     }
 

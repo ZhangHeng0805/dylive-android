@@ -141,7 +141,8 @@ fun HomeScreen() {
     val lastRefreshAt by AppState.lastRefreshAt.collectAsState()
     var refreshing by remember { mutableStateOf(false) }
     // 健康检查：后台每 15 秒体检一次的结果，卡片健康条 / 标题入口 / 总览弹窗共用
-    val health by HealthMonitor.snapshot.collectAsState()
+    // 现在每个房间一份（多房间后各自独立），界面读的是当前聚焦房间那份
+    val health = AppState.focusRoom.collectAsState().value?.health
     var showHealth by remember { mutableStateOf(false) }
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
@@ -156,7 +157,7 @@ fun HomeScreen() {
         // 设置页改过的刷新间隔先在界面上生效，别等下一轮探测
         AppState.pollSec.value = Prefs.pollSec
         // 上次识别过的主播名/头像先铺上，别让卡片空着
-        RoomCache.restoreIntoState(Prefs.webRid)
+        RoomCache.restoreIntoRoom(Prefs.webRid)
     }
 
     // 打开「新增监听」对话框时重读一次最近记录，保证看到的是最新的昵称
@@ -319,7 +320,8 @@ fun HomeScreen() {
                     },
                     aRouteFailed = aRouteFailed,
                     onFallback = {
-                        ctx.startActivity(Intent(ctx, WebFallbackActivity::class.java))
+                        // 带着这张卡片的房间号进去：兜底抓到的流只落到这个房间上
+                        ctx.startActivity(WebFallbackActivity.intent(ctx, curRid.ifBlank { rid }))
                     },
                     lastRefreshAt = lastRefreshAt,
                     refreshing = refreshing,
@@ -337,9 +339,9 @@ fun HomeScreen() {
                         refreshing = true
                         scope.launch {
                             if (monitoring) {
-                                // 监听中：让服务跳过本轮等待，立刻重跑（和 PC 端「刷新该房间」一个意思）
+                                // 监听中：让这个房间的会话跳过本轮等待，立刻重跑（和 PC 端「刷新该房间」一个意思）
                                 val before = AppState.lastRefreshAt.value
-                                AppState.requestRefresh()
+                                MonitorService.refresh(ctx, target)
                                 withTimeoutOrNull(8_000L) {
                                     AppState.lastRefreshAt.first { it > before }
                                 }
@@ -443,7 +445,8 @@ fun HomeScreen() {
         if (prev == id && prev.isNotBlank()) {
             Toast.makeText(ctx, "已经是这个直播间，已重新开始监听", Toast.LENGTH_SHORT).show()
         }
-        MonitorService.start(ctx)
+        // 带上房间号：多房间后服务不再靠"界面上正在看的房间"猜目标
+        MonitorService.start(ctx, id)
     }
 
     if (showAdd) {

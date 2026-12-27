@@ -270,9 +270,14 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 error = r.error ?: "没拿到直播流地址"
                 return@launch
             }
-            if (r.nickName.isNotBlank()) AppState.nickName.value = r.nickName
-            if (r.title.isNotBlank()) AppState.title.value = r.title
-            if (r.userCount.isNotBlank()) AppState.online.value = r.userCount
+            // 顺手把接口新拿到的昵称/标题/在线数写回房间状态，首页卡片跟着变
+            AppState.patchFocus {
+                it.copy(
+                    nick = if (r.nickName.isNotBlank()) r.nickName else it.nick,
+                    title = if (r.title.isNotBlank()) r.title else it.title,
+                    online = if (r.userCount.isNotBlank()) r.userCount else it.online
+                )
+            }
             // flv 优先（和 PC 的 FLV 播放器一致），没有 flv 才退回 hls
             streams = r.streams.filter { !it.isHls }.ifEmpty { r.streams }
             // 投屏单独用 hls 那一组（电视端基本只认 m3u8）

@@ -1,6 +1,5 @@
 package cn.zhangheng.dylive.health
 
-import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.quietly
@@ -9,6 +8,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -31,14 +32,32 @@ enum class HealthLevel(val label: String) {
  *
  * 告警出口按安卓的实际情况落地：一律写进「运行日志」，警告/严重再额外发一条无声通知；
  * 同一个 code 在 [Prefs.HEALTH_COOLDOWN_SEC] 内只出一次，避免每轮体检都刷屏（PC 端 notice.cooldownSec 同口径）。
+ *
+ * 多房间之后这里从 `object` 改成了 `class`：每个 [cn.zhangheng.dylive.session.RoomSession]
+ * 自己持有一个实例，计数、冷却、快照都各算各的，一个房间的告警不会影响另一个。
  */
-object HealthMonitor {
+class HealthMonitor(
+    /** 房间号，拼进告警标题，多房间时一眼看出是哪个房间 */
+    private val rid: String,
+    private val scope: CoroutineScope,
+    /** 会话当前状态，每轮体检/出快照时现取，避免复制一堆字段 */
+    private val input: () -> HealthInput,
+    /** 写运行日志（会同时进 logcat 和本房间的 xxx监听.log） */
+    private val log: (String) -> Unit,
+    /** 判定「录制停滞」时调会话去断开重开 */
+    private val onRestartRecording: () -> Unit,
+    /** 警告/严重时发一条无声通知 */
+    private val notifyAlert: (HealthLevel, String, String) -> Unit
+) {
 
-    private const val GB = 1024L * 1024 * 1024
-    /** 一场直播内最多自动重启几次录制 */
-    private const val MAX_RESTART_PER_SESSION = 3
-    /** 两次自动重启之间至少隔多久 */
-    private const val RESTART_GAP_MS = 5 * 60 * 1000L
+    /** 体检要用到的几个房间状态，其余（磁盘、设置项）现读 */
+    data class HealthInput(
+        val living: Boolean,
+        val recordWanted: Boolean,
+        val recording: Boolean,
+        val bytes: Long,
+        val nick: String
+    )
 
     /**
      * 界面上的一条检查项，字段对着 PC 端 `index.js` 里 buildHealthView 造出来的 check：
@@ -56,7 +75,7 @@ object HealthMonitor {
         val reason: String = ""
     )
 
-    /** 健康总览（本版单房间），对齐 PC 端 /alert/status 里 healthRooms 的一条 */
+    /** 健康总览（一个房间里的一份），对齐 PC 端 /alert/status 里 healthRooms 的一条 */
     data class Snapshot(
         val level: String,
         val summary: String,
@@ -71,11 +90,10 @@ object HealthMonitor {
      * 首页卡片健康条、分区标题的健康入口、健康总览弹窗都读这一份快照。
      * 没在监听时为 null（界面显示「未开始监听」而不是停在上一场的结论）。
      */
-    val snapshot = MutableStateFlow<Snapshot?>(null)
+    private val _snapshot = MutableStateFlow<Snapshot?>(null)
+    val snapshot: StateFlow<Snapshot?> = _snapshot.asStateFlow()
 
     private var job: Job? = null
-    private var onRestart: () -> Unit = {}
-    private var notifier: (HealthLevel, String, String) -> Unit = { _, _, _ -> }
 
     // ---------------------------------------------------------------- 监听刷新统计
 
@@ -108,25 +126,22 @@ object HealthMonitor {
     /** 同一 code 的上次告警时间，进程级冷却 */
     private val lastSentAt = HashMap<String, Long>()
 
+    /** 本房间在界面上显示的房间名，告警标题里用它 */
+    private fun roomLabel(): String = input().nick.ifBlank { "直播房间" }
+
     // ---------------------------------------------------------------- 生命周期
 
-    fun start(
-        scope: CoroutineScope,
-        onRestartRecording: () -> Unit,
-        notify: (HealthLevel, String, String) -> Unit
-    ) {
-        onRestart = onRestartRecording
-        notifier = notify
+    fun start() {
         if (job?.isActive == true) return
         // 界面先拿到一份初始快照，别让健康条空着等第一个 15 秒
-        synchronized(this) { snapshot.value = buildView(System.currentTimeMillis()) }
+        synchronized(this) { _snapshot.value = buildView(System.currentTimeMillis()) }
         job = scope.launch {
             while (currentCoroutineContext().isActive) {
                 delay(Prefs.HEALTH_TICK_SEC * 1000L)
                 if (!Prefs.healthEnabled) {
                     // 关掉体检也要让界面知道：总览显示「检查未启用」，不要停在上一份结论
                     synchronized(this@HealthMonitor) {
-                        snapshot.value = disabledAt(System.currentTimeMillis())
+                        _snapshot.value = disabledAt(System.currentTimeMillis())
                     }
                     continue
                 }
@@ -143,7 +158,7 @@ object HealthMonitor {
             resetSession()
             resetRefresh()
             lastSentAt.clear()
-            snapshot.value = null
+            _snapshot.value = null
         }
     }
 
@@ -151,7 +166,7 @@ object HealthMonitor {
     fun publishNow() {
         synchronized(this) {
             val now = System.currentTimeMillis()
-            snapshot.value = when {
+            _snapshot.value = when {
                 !Prefs.healthEnabled -> disabledAt(now)
                 job?.isActive == true -> buildView(now)
                 else -> null
@@ -201,25 +216,26 @@ object HealthMonitor {
 
     @Synchronized
     private fun tick(now: Long) {
-        val living = AppState.living.value
-        val room = AppState.nickName.value.ifBlank { "直播房间" }
+        val living = input().living
+        val room = roomLabel()
         if (!living) {
             // 下播/未开播：录制相关的计数清空，下一场重新给 3 次自动重启机会
             resetSession()
             checkRefresh(now, room)
-            snapshot.value = buildView(now)
+            _snapshot.value = buildView(now)
             return
         }
         checkRecording(now, room)
         checkDisk(now, room)
         checkRefresh(now, room)
         // 判定跑完再出快照，界面看到的结论和告警用的是同一份数据
-        snapshot.value = buildView(now)
+        _snapshot.value = buildView(now)
     }
 
     private fun checkRecording(now: Long, room: String) {
-        val wanted = AppState.recordWanted.value
-        val recording = AppState.recording.value
+        val state = input()
+        val wanted = state.recordWanted
+        val recording = state.recording
         val timeoutMs = Prefs.HEALTH_STARTUP_TIMEOUT_SEC * 1000L
 
         // 1. 开了录制却迟迟没起来
@@ -238,7 +254,7 @@ object HealthMonitor {
 
         // 2. 录制停滞：体积长时间不增长
         if (recording) {
-            val size = AppState.bytes.value
+            val size = state.bytes
             if (lastSize < 0 || segSeen != segStartAt) {
                 // 新的一路录制：重建基线
                 segSeen = segStartAt
@@ -274,7 +290,7 @@ object HealthMonitor {
                     if (willRestart) {
                         restartCount++
                         lastRestartAt = now
-                        quietly { onRestart() }
+                        quietly { onRestartRecording() }
                     }
                 }
             }
@@ -355,9 +371,10 @@ object HealthMonitor {
      * 所以「总览显示正常但日志在报异常」这种情况不会出现。
      */
     private fun buildView(now: Long): Snapshot {
-        val living = AppState.living.value
-        val recording = AppState.recording.value
-        val wanted = AppState.recordWanted.value
+        val state = input()
+        val living = state.living
+        val recording = state.recording
+        val wanted = state.recordWanted
         val limit = Prefs.HEALTH_REFRESH_FAILURE_LIMIT
         val errWindowMs = Prefs.HEALTH_ERROR_WINDOW_SEC * 1000L
         val errs = errorTimes.count { now - it <= errWindowMs }
@@ -401,7 +418,7 @@ object HealthMonitor {
                     wanted -> "等待开播"
                     else -> "未录制"
                 },
-                "录制文件" to "${AppState.bytes.value / 1024 / 1024} MB",
+                "录制文件" to "${state.bytes / 1024 / 1024} MB",
                 "录制停滞" to "$stallCount 次",
                 "自动重启" to "$restartCount 次",
                 "最近异常" to "$errs 次 / ${Prefs.HEALTH_ERROR_WINDOW_SEC} 秒（阈值 $limit）"
@@ -479,6 +496,7 @@ object HealthMonitor {
 
     /** 总开关关掉时的快照：两项都是「未启用」 */
     private fun disabledAt(now: Long): Snapshot {
+        val state = input()
         val off = { id: String, name: String, icon: String ->
             Check(id, name, icon, "off", "未启用", "健康检查总开关没打开", emptyList())
         }
@@ -488,8 +506,8 @@ object HealthMonitor {
             reason = "",
             checks = listOf(off("record", "录制", "▣"), off("refresh", "刷新", "↻")),
             checkedAt = now,
-            living = AppState.living.value,
-            recording = AppState.recording.value
+            living = state.living,
+            recording = state.recording
         )
     }
 
@@ -500,9 +518,9 @@ object HealthMonitor {
         val last = lastSentAt[code] ?: 0L
         if (last > 0L && now - last < Prefs.HEALTH_COOLDOWN_SEC * 1000L) return
         lastSentAt[code] = now
-        AppState.log("【健康检查·${level.label}】$title：$detail")
+        log("【健康检查·${level.label}】$title：$detail")
         // 提示级（比如恢复通知）只进日志，不打扰通知栏
-        if (level != HealthLevel.INFO) quietly { notifier(level, title, detail) }
+        if (level != HealthLevel.INFO) quietly { notifyAlert(level, title, detail) }
     }
 
     /** 日志里用的短时间格式 */
@@ -530,5 +548,13 @@ object HealthMonitor {
         refreshLastFailAt = 0L
         refreshLastError = ""
         refreshAlerted = false
+    }
+
+    companion object {
+        private const val GB = 1024L * 1024 * 1024
+        /** 一场直播内最多自动重启几次录制 */
+        private const val MAX_RESTART_PER_SESSION = 3
+        /** 两次自动重启之间至少隔多久 */
+        private const val RESTART_GAP_MS = 5 * 60 * 1000L
     }
 }

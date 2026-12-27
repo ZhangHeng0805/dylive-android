@@ -33,6 +33,14 @@ import cn.zhangheng.dylive.service.MonitorService
  */
 class WebFallbackActivity : ComponentActivity() {
 
+    companion object {
+        private const val EXTRA_RID = "cn.zhangheng.dylive.extra.RID"
+
+        fun intent(ctx: android.content.Context, rid: String): android.content.Intent =
+            android.content.Intent(ctx, WebFallbackActivity::class.java)
+                .putExtra(EXTRA_RID, rid)
+    }
+
     /** 每次请求 flv 都覆盖，保证用的是用户最后选的那档清晰度 */
     private var latest: String? = null
 
@@ -40,7 +48,8 @@ class WebFallbackActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val rid = Prefs.webRid
+        // 兜底取流是按房间的：从卡片进来时带着这张卡片的房间号，别串到别的直播间上
+        val rid = intent.getStringExtra(EXTRA_RID)?.trim()?.ifBlank { null } ?: Prefs.webRid
         if (rid.isBlank()) {
             finish()
             return
@@ -87,10 +96,10 @@ class WebFallbackActivity : ComponentActivity() {
                 // 所以这里再问一次 A 路接口：能拿到就换成最高档，拿不到才用页面抓到的这条
                 Thread {
                     val best = runCatching {
-                        kotlinx.coroutines.runBlocking { DouyinResolver.resolve(Prefs.webRid) }
+                        kotlinx.coroutines.runBlocking { DouyinResolver.resolve(rid) }
                     }.getOrNull()?.streams?.firstOrNull()
                     val pick = best?.url ?: u
-                    AppState.captureStreamUrl(pick)
+                    AppState.captureStreamUrl(rid, pick)
                     runOnUiThread {
                         Toast.makeText(
                             this@WebFallbackActivity,
@@ -98,7 +107,7 @@ class WebFallbackActivity : ComponentActivity() {
                             else "已用页面抓到的流开录",
                             Toast.LENGTH_SHORT
                         ).show()
-                        MonitorService.startRecord(this@WebFallbackActivity)
+                        MonitorService.startRecord(this@WebFallbackActivity, rid)
                         finish()
                     }
                 }.start()
