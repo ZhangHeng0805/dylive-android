@@ -114,13 +114,13 @@ fun HomeScreen() {
     var parseError by remember { mutableStateOf("") }
     // 运行日志默认折叠，点标题展开；状态放这儿，滚出屏幕也不丢
     var logsOpen by remember { mutableStateOf(false) }
-    // 正在看哪个房间的健康总览 / 房间设置（空串 = 不显示）
+    // 健康总览弹窗（汇总所有房间）+ 默认展开哪个房间；房间设置（空串 = 不显示）
+    var healthOpen by remember { mutableStateOf(false) }
     var healthRid by remember { mutableStateOf("") }
     var settingsRid by remember { mutableStateOf("") }
 
     // 多房间：卡片区直接按这份列表渲染，几张卡片就是几个房间
     val rooms by SessionHub.rooms.collectAsState()
-    val focusState by AppState.focusRoom.collectAsState()
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -149,9 +149,8 @@ fun HomeScreen() {
     val recents by AppState.recents.collectAsState()
     // 卡片上的「更新于」+ 手动刷新按钮
     val lastRefreshAt by AppState.lastRefreshAt.collectAsState()
-    // 健康检查：后台每 15 秒体检一次的结果，卡片健康条 / 标题入口 / 总览弹窗共用
-    // 每个房间一份（多房间后各自独立），分区标题上的胶囊读当前聚焦房间那份
-    val health = focusState?.health
+    // 健康检查：后台每 15 秒体检一次的结果，卡片健康条 / 汇总弹窗共用
+    // 每个房间一份，分区标题上的胶囊读"所有房间"的汇总（见 healthChipOf）
     // 指纹提示：房间数/录制路数到上限、服务端拒绝等一次性提示，收到就弹 Toast
     val notice by AppState.notice.collectAsState()
     LaunchedEffect(notice?.id) {
@@ -281,9 +280,13 @@ fun HomeScreen() {
                     }
                 }
             }
-            // 正在播的（含正在录的）排在上面，其余在下面；每组各自一张卡，互不影响
-            val liveRooms = rooms.filter { it.living || it.recording }
-            val idleRooms = rooms.filterNot { it.living || it.recording }
+            // 排序口径和 PC 面板一致：在录 → 排队等录制 → 等开播录制 → 在播 → 监听中 → 未监听。
+            // sortedBy 是稳定排序，同一档里保持添加顺序，不会来回跳
+            val ordered = rooms.sortedBy { roomRank(it) }
+            val liveRooms = ordered.filter { it.living || it.recording }
+            val idleRooms = ordered.filterNot { it.living || it.recording }
+            // 分区标题上的健康胶囊是"所有房间"的汇总，点开也是同一份汇总弹窗
+            val allChip = healthChipOf(rooms)
 
             // 一张卡片的渲染：两组共用，避免两处写两遍
             val renderCard: @Composable (RoomState) -> Unit = { st ->
@@ -346,7 +349,11 @@ fun HomeScreen() {
                     lastRefreshAt = st.lastRefreshAt,
                     refreshing = refreshing,
                     health = st.health,
-                    onOpenHealth = { healthRid = st.rid },
+                    onOpenHealth = {
+                        // 从卡片进来：汇总弹窗直接展开这一间，其余收起
+                        healthRid = st.rid
+                        healthOpen = true
+                    },
                     onOpenSettings = { settingsRid = st.rid },
                     onRemoveRoom = {
                         // 移除 = 停掉这个房间并把它从列表里拿掉（未监听态才给这个入口）
@@ -384,9 +391,11 @@ fun HomeScreen() {
                         count = liveRooms.size,
                         total = rooms.size,
                         cap = Prefs.maxRooms,
-                        chip = healthChip(health, monitoring),
+                        chip = allChip,
                         onChip = {
-                            focusState?.rid?.let { if (it.isNotBlank()) healthRid = it }
+                            // 从分区标题进来是"全体汇总"：弹窗先只给总览，不替用户展开某一间
+                            healthRid = ""
+                            healthOpen = true
                         }
                     )
                 }
@@ -400,9 +409,10 @@ fun HomeScreen() {
                         count = idleRooms.size,
                         total = rooms.size,
                         cap = Prefs.maxRooms,
-                        chip = healthChip(health, monitoring),
+                        chip = allChip,
                         onChip = {
-                            focusState?.rid?.let { if (it.isNotBlank()) healthRid = it }
+                            healthRid = ""
+                            healthOpen = true
                         }
                     )
                 }
@@ -706,14 +716,12 @@ fun HomeScreen() {
         )
     }
 
-    // 健康总览：卡片健康条和标题上的健康入口都开这一个弹窗（按房间取快照）
-    val overview = rooms.firstOrNull { it.rid == healthRid }
-    if (overview != null) {
+    // 健康总览：卡片健康条、分区标题上的胶囊都开这一个弹窗，里面是所有房间的汇总
+    if (healthOpen) {
         HealthOverviewDialog(
-            health = overview.health,
-            monitoring = overview.monitoring,
-            roomName = overview.nick.ifBlank { overview.rid },
-            onDismiss = { healthRid = "" }
+            rooms = rooms,
+            initialRid = healthRid,
+            onDismiss = { healthOpen = false }
         )
     }
 }
@@ -851,6 +859,46 @@ private fun healthChip(health: HealthMonitor.Snapshot?, monitoring: Boolean): He
     else -> HealthChip("全部正常", Panel.Ok, Panel.SoftOk, Panel.Ok)
 }
 
+/**
+ * 分区标题上的健康胶囊：读的是"所有房间"的汇总，不是某一张卡片。
+ * 多房间时结论后面带上出问题的间数，一眼能看出是"整体还好"还是"有几间要管"。
+ */
+private fun healthChipOf(rooms: List<RoomState>): HealthChip {
+    if (rooms.isEmpty()) return HealthChip("还没有房间", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    val mon = rooms.filter { it.monitoring }
+    if (mon.isEmpty()) return HealthChip("未开始监听", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    val snaps = mon.mapNotNull { it.health }
+    if (snaps.isEmpty()) return HealthChip("检查中", Panel.Muted, Panel.SoftGray, Panel.Muted)
+    val err = snaps.count { it.level == "error" }
+    val warn = snaps.count { it.level == "warn" }
+    val off = snaps.count { it.level == "off" }
+    // 单房间沿用原来的措辞（和 PC 一致），多房间才补「N 间」
+    val multi = mon.size > 1
+    return when {
+        err > 0 -> HealthChip(
+            if (multi) "存在异常 · $err 间" else "存在异常",
+            Panel.Danger, Panel.SoftDanger, Panel.Danger
+        )
+        warn > 0 -> HealthChip(
+            if (multi) "需关注 · $warn 间" else "需关注",
+            Panel.Warn, Panel.SoftWarn, Panel.Warn
+        )
+        off == snaps.size -> HealthChip("检查未启用", Panel.Muted, Panel.SoftGray, Panel.Muted)
+        mon.all { !it.living } -> HealthChip("等待开播", Panel.Muted, Panel.SoftGray, Panel.Muted)
+        else -> HealthChip("全部正常", Panel.Ok, Panel.SoftOk, Panel.Ok)
+    }
+}
+
+/** 卡片排序权重：越小越靠前。在录的最要紧，其次是排队等名额、等开播录制的 */
+private fun roomRank(st: RoomState): Int = when {
+    st.recording -> 0
+    st.recWait -> 1
+    st.recordWanted -> 2
+    st.living -> 3
+    st.monitoring -> 4
+    else -> 5
+}
+
 /** 卡片里的健康状态条：一句话结论 + 各项短状态，右侧箭头表示可点 */
 @Composable
 private fun HealthStrip(
@@ -908,31 +956,47 @@ private fun HealthStrip(
     }
 }
 
-/** 健康总览弹窗：汇总 + 每条检查的明细，口径与 PC 端「健康总览 / 房间健康」一致（本版单房间合一屏） */
+/**
+ * 健康总览弹窗：一个弹窗装下所有房间。
+ * 上面是全体结论 + 分档计数 + 最近的体检时间，下面是每个房间一行，
+ * 点那一行才展开该房间的检查明细（口径与 PC 端「健康总览 / 房间健康」一致，多房间合成一屏）。
+ */
 @Composable
 private fun HealthOverviewDialog(
-    health: HealthMonitor.Snapshot?,
-    monitoring: Boolean,
-    roomName: String,
+    rooms: List<RoomState>,
+    initialRid: String,
     onDismiss: () -> Unit
 ) {
-    // 配色跟标题上的健康入口一致：未开播/未监听时是灰的，别用「一切正常」的绿去骗眼睛
-    val chip = healthChip(health, monitoring)
+    // 配色跟分区标题上的胶囊一致：一个房间都没监听时是灰的，别用「一切正常」的绿去骗眼睛
+    val chip = healthChipOf(rooms)
     val fg = chip.fg
     val bg = chip.bg
+    val mon = rooms.filter { it.monitoring }
+    val snaps = mon.mapNotNull { it.health }
+    val okCount = snaps.count { it.level == "ok" }
+    val warnCount = snaps.count { it.level == "warn" }
+    val errCount = snaps.count { it.level == "error" }
+    // 已经在监听、但还没出第一份快照的，算「体检中」而不是「正常」
+    val pendingCount = mon.size - snaps.size
+    val idleCount = rooms.size - mon.size
+    val livingCount = rooms.count { it.living }
+    val recCount = rooms.count { it.recording }
+    val checkedAt = snaps.maxOfOrNull { it.checkedAt } ?: 0L
     val headline = when {
-        !monitoring -> "未开始监听"
-        health == null -> "等待首次体检…"
-        else -> health.summary
+        rooms.isEmpty() -> "还没有房间"
+        mon.isEmpty() -> "未开始监听"
+        snaps.isEmpty() -> "等待首次体检…"
+        else -> chip.text
     }
     val sub = buildString {
-        append(roomName)
-        if (health != null) {
-            append(" · ")
-            append(if (health.living) "直播中" else "未直播")
-            append(" · ")
-            append(if (health.recording) "录制中" else "未录制")
-        }
+        append("${rooms.size} 个直播间")
+        if (livingCount > 0) append(" · $livingCount 个在播")
+        if (recCount > 0) append(" · $recCount 路录制")
+        if (mon.isNotEmpty()) append(" · ${mon.size} 个在监听")
+    }
+    // 打开时把用户点的那一间展开，其余收起；从分区标题进来就全收起，先看汇总
+    val expanded = remember {
+        mutableStateOf(if (initialRid.isNotBlank()) setOf(initialRid) else emptySet<String>())
     }
     // 自绘弹窗而不是 AlertDialog：M3 的 AlertDialog 会按自己的最小高度留一大块空白，
     // 这里要的是 PC 那个「头部 + 可滚内容 + 底部分隔按钮」的紧凑样子
@@ -981,7 +1045,7 @@ private fun HealthOverviewDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    // 汇总头：图标 + 结论 + 房间状态 + 最近体检时间
+                    // 汇总头：图标 + 全体结论 + 房间数/在播/录制路数 + 最近体检时间
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -997,36 +1061,120 @@ private fun HealthOverviewDialog(
                             Spacer(Modifier.height(2.dp))
                             Text(sub, fontSize = 9.sp, color = Panel.Sub, maxLines = 2)
                         }
-                        if (health != null) {
+                        if (checkedAt > 0L) {
                             Text(
-                                "体检 ${refreshTimeText(health.checkedAt)}",
+                                "体检 ${refreshTimeText(checkedAt)}",
                                 fontSize = 8.sp,
                                 color = Panel.Muted
                             )
                         }
                     }
 
-                    if (health != null) {
+                    // 分档计数：一眼看出几间正常、几间要管；数量为 0 的不占位置
+                    if (rooms.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        health.checks.forEach { check ->
-                            HealthCheckCard(check)
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        if (health.reason.isNotBlank()) {
-                            Text(
-                                health.reason,
-                                fontSize = 9.sp,
-                                color = if (health.level == "error") Panel.Danger else Panel.Warn
-                            )
-                            Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (okCount > 0) Tag("正常 $okCount", Panel.Ok, Panel.SoftOk, 9)
+                            if (warnCount > 0) Tag("需关注 $warnCount", Panel.Warn, Panel.SoftWarn, 9)
+                            if (errCount > 0) Tag("异常 $errCount", Panel.Danger, Panel.SoftDanger, 9)
+                            if (pendingCount > 0) {
+                                Tag("体检中 $pendingCount", Panel.Muted, Panel.SoftGray, 9)
+                            }
+                            if (idleCount > 0) Tag("未监听 $idleCount", Panel.Muted, Panel.SoftGray, 9)
                         }
                     }
 
+                    Spacer(Modifier.height(10.dp))
+
+                    // 每个房间一行，点一下展开这一间的检查明细（未监听的没有明细，不给箭头）
+                    rooms.sortedBy { roomRank(it) }.forEach { st ->
+                        val rc = healthChip(st.health, st.monitoring)
+                        val h = st.health
+                        val open = st.rid in expanded.value
+                        val canOpen = st.monitoring && h != null
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = canOpen) {
+                                        expanded.value = if (open) expanded.value - st.rid
+                                        else expanded.value + st.rid
+                                    }
+                                    .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("●", fontSize = 8.sp, color = rc.dot)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    st.nick.ifBlank { st.rid },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Panel.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Tag(rc.text, rc.fg, rc.bg, 9)
+                                if (canOpen) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (open) "▾" else "▸",
+                                        fontSize = 10.sp,
+                                        color = Panel.Muted
+                                    )
+                                }
+                            }
+                            // 第二行：房间号 + 直播/录制状态 + 这一间自己的体检时间
+                            Text(
+                                buildString {
+                                    append("房间 ${st.rid}")
+                                    if (st.living) append(" · 直播中")
+                                    else if (st.monitoring) append(" · 未开播")
+                                    if (st.recording) append(" · 录制中")
+                                    if (h != null) append(" · 体检 ${refreshTimeText(h.checkedAt)}")
+                                },
+                                fontSize = 9.sp,
+                                color = Panel.Muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 24.dp,
+                                    end = 10.dp,
+                                    bottom = if (open && canOpen) 6.dp else 8.dp
+                                )
+                            )
+                            if (open && h != null) {
+                                HorizontalDivider(color = Panel.Line)
+                                Column(Modifier.padding(10.dp)) {
+                                    h.checks.forEach { check ->
+                                        HealthCheckCard(check)
+                                        Spacer(Modifier.height(6.dp))
+                                    }
+                                    if (h.reason.isNotBlank()) {
+                                        Text(
+                                            h.reason,
+                                            fontSize = 9.sp,
+                                            color = if (h.level == "error") Panel.Danger else Panel.Warn
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
                     Text(
-                        if (monitoring) {
-                            "后台每 ${Prefs.HEALTH_TICK_SEC} 秒体检一次，异常写进运行日志、警告与严重再发静音通知；判定口径与 PC 端一致。"
-                        } else {
+                        if (mon.isEmpty()) {
                             "监听未开启时不做体检，点「开始监听」后每 ${Prefs.HEALTH_TICK_SEC} 秒检查录制、磁盘与监听刷新。"
+                        } else {
+                            "后台每 ${Prefs.HEALTH_TICK_SEC} 秒体检一次，异常写进运行日志、警告与严重再发静音通知；点房间名可看明细，判定口径与 PC 端一致。"
                         },
                         fontSize = 9.sp,
                         color = Panel.Muted
@@ -1264,6 +1412,9 @@ private fun RoomCard(
 ) {
     // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
     val qText = if (quality.isBlank() || quality.trim() == "-") "—" else Quality.zh(quality)
+    // 没开播的房间走紧凑卡片：封面占位、指标（全是「—」）、录制条、健康条统统不占位置，
+    // 一屏能多看两三间；主播一开播自动长回完整卡片，不用手动切
+    val compact = !living
     PanelCard(Modifier.fillMaxWidth()) {
         Column {
             // PC 的直播中卡片顶部有 3px 绿色顶条
@@ -1294,7 +1445,8 @@ private fun RoomCard(
                 val avatarBmp = remember(avatar) { avatar?.asImageBitmap() }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        // 紧凑卡头像小一号，别为一张没开播的卡片把整行撑高
+                        .size(if (compact) 32.dp else 38.dp)
                         .clip(CircleShape)
                         .background(if (living) Color(0xFFE3F5E8) else Panel.SoftGray),
                     contentAlignment = Alignment.Center
@@ -1354,18 +1506,21 @@ private fun RoomCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(3.dp))
-                    // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
-                    Text(
-                        buildString {
-                            if (lastRefreshAt > 0L) append("更新于 ${refreshTimeText(lastRefreshAt)} · ")
-                            append("频率 ${pollSec}s")
-                            if (autoRec) append(" · 开播自动录")
-                        },
-                        fontSize = 9.sp,
-                        color = Panel.Muted,
-                        maxLines = 1
-                    )
+                    // 没开播又没在监听时，「频率」这会儿还轮不到它起作用，整行省掉（设置里能看）
+                    if (!compact || monitoring) {
+                        Spacer(Modifier.height(3.dp))
+                        // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
+                        Text(
+                            buildString {
+                                if (lastRefreshAt > 0L) append("更新于 ${refreshTimeText(lastRefreshAt)} · ")
+                                append("频率 ${pollSec}s")
+                                if (autoRec) append(" · 开播自动录")
+                            },
+                            fontSize = 9.sp,
+                            color = Panel.Muted,
+                            maxLines = 1
+                        )
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
                 Row(
@@ -1437,66 +1592,75 @@ private fun RoomCard(
                 // 封面：按 PC 端「单列卡片」样式（.lml-main 竖排时的 .lml-cover）——
                 // 通栏一个人占一行，完整展示不裁剪（contain），高度随图自适应
                 // 高度上限按 PC 的 26rem 与卡片宽度比例（约 0.4）折算，竖图/方图不会占掉半屏
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF14161C))
-                        .heightIn(min = 128.dp, max = 240.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = "直播间封面",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        // 文案跟着状态走：没点监听就说「未开启监听」，别把「没在监听」说成「主播没开播」
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                when {
-                                    living -> "正在直播"
-                                    monitoring -> "当前未开播"
-                                    else -> "未开启监听"
-                                },
-                                fontSize = 11.sp,
-                                color = Color(0xFFB9BFCC)
+                // 没开播的卡片不占这块：那一整块只是一句「未开启监听」的占位，不值 130~240dp
+                if (!compact) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF14161C))
+                            .heightIn(min = 128.dp, max = 240.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = "直播间封面",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                when {
-                                    living -> "正在获取直播间封面"
-                                    monitoring -> "等待主播开播，封面自动刷新"
-                                    else -> "点「开始监听」后自动获取封面"
-                                },
-                                fontSize = 9.sp,
-                                color = Color(0xFF7E8598)
-                            )
+                        } else {
+                            // 文案跟着状态走：没点监听就说「未开启监听」，别把「没在监听」说成「主播没开播」
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    when {
+                                        living -> "正在直播"
+                                        monitoring -> "当前未开播"
+                                        else -> "未开启监听"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFB9BFCC)
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    when {
+                                        living -> "正在获取直播间封面"
+                                        monitoring -> "等待主播开播，封面自动刷新"
+                                        else -> "点「开始监听」后自动获取封面"
+                                    },
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF7E8598)
+                                )
+                            }
                         }
                     }
+
+                    Spacer(Modifier.height(10.dp))
                 }
 
-                Spacer(Modifier.height(10.dp))
+                // 未开播时只在有标题（上一场留下的缓存）时才占这一行，没有就整行省掉
+                if (!compact || title.isNotBlank()) {
+                    Text(
+                        title.ifBlank {
+                            when {
+                                living -> "直播中"
+                                monitoring -> "当前未开播"
+                                else -> "未开启监听"
+                            }
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Panel.Text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
-                Text(
-                    title.ifBlank {
-                        when {
-                            living -> "直播中"
-                            monitoring -> "当前未开播"
-                            else -> "未开启监听"
-                        }
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Panel.Text,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                    Spacer(Modifier.height(8.dp))
+                }
 
-                Spacer(Modifier.height(8.dp))
-
+                // 指标 / 录制状态条 / 健康条只长在开播的卡片上：没开播时这几块全是「—」「● 未录制」
+                // 和一句「点开始监听后体检」，除了占高度没有任何信息
+                if (!compact) {
                 // 指标：PC 的「开始时间 / 当前在线 / 总观看 / 点赞数」+ 本机录制相关的清晰度、监控状态
                 Row {
                     Metric("开始时间", if (startAt > 0) timeText(startAt) else "—", Modifier.weight(1f))
@@ -1595,6 +1759,7 @@ private fun RoomCard(
 
                 // 健康状态条（对应 PC 卡片的 .lml-health）：一句话结论 + 各项短状态，点开总览
                 HealthStrip(health, monitoring, onOpenHealth)
+                }
             }
 
             HorizontalDivider(color = Panel.Line)
@@ -1605,6 +1770,8 @@ private fun RoomCard(
                     .fillMaxWidth()
                     .padding(10.dp)
             ) {
+                // 没开播又没在等开播时，「进入直播间 / 打开录像目录」并进同一行，省掉一整行
+                val recButton = living || recordWanted
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (monitoring) {
                         GhostButton(
@@ -1615,23 +1782,20 @@ private fun RoomCard(
                     } else {
                         PrimaryButton("开始监听", Modifier.weight(1f)) { onStartMonitor() }
                     }
-                    if (recordWanted) {
-                        DangerButton("停止录制", Modifier.weight(1f)) { onToggleRecord() }
-                    } else if (living) {
-                        PrimaryButton("开始录制", Modifier.weight(1f)) { onToggleRecord() }
+                    when {
+                        recordWanted -> DangerButton("停止录制", Modifier.weight(1f)) { onToggleRecord() }
+                        living -> PrimaryButton("开始录制", Modifier.weight(1f)) { onToggleRecord() }
+                        else -> {
+                            GhostButton("进入直播间", Modifier.weight(1f), fg = Panel.Primary) { onEnterRoom() }
+                            GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
+                        }
                     }
                 }
 
-                if (living) {
+                if (recButton) {
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GhostButton("纯享播放", Modifier.weight(1f)) { onPurePlay() }
-                        GhostButton("进入直播间", Modifier.weight(1f), fg = Panel.Primary) { onEnterRoom() }
-                        GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
-                    }
-                } else {
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (living) GhostButton("纯享播放", Modifier.weight(1f)) { onPurePlay() }
                         GhostButton("进入直播间", Modifier.weight(1f), fg = Panel.Primary) { onEnterRoom() }
                         GhostButton("打开录像目录", Modifier.weight(1f)) { onOpenDir() }
                     }
