@@ -77,6 +77,14 @@ class RoomSession(
     @Volatile
     private var autoRecBlocked = false
 
+    /**
+     * 想录但被「同时录制路数上限」挡回来了：本房间只监听排队，
+     * 别的房间腾出路数后（[SessionHost.onRecordSlotFree]）自动补录。
+     * 和 [autoRecBlocked] 分开——那是用户亲手动停的，不能自己反悔。
+     */
+    @Volatile
+    private var recQueued = false
+
     /** 上一轮是否在播：用来识别「开播 → 下播」的跳变，避免首轮探测就误报下播 */
     @Volatile
     private var wasLiving = false
@@ -195,16 +203,18 @@ class RoomSession(
     fun setRecordWanted(v: Boolean) {
         // 开录前先问宿主「还能不能再起一路」：多房间并行时同时录制路数有上限
         if (v && !recordWanted && !host.canStartRecord(rid)) {
-            // 只在第一次被挡时提示，不然自动录制每轮都试一次、Toast 会一直冒
-            val firstBlock = !autoRecBlocked
-            autoRecBlocked = true
-            log("同时录制已达上限 ${Prefs.maxRec} 路，本房间只监听不录制（可在设置里调整）")
-            if (firstBlock) AppState.notifyUser("同时录制已达 ${Prefs.maxRec} 路上限，本房间只监听不录制")
+            // 只在第一次被挡时提示，不然排队期间每轮都试一次、Toast 会一直冒
+            val firstTime = !recQueued
+            recQueued = true
+            patch { it.copy(recWait = true) }
+            log("同时录制已达上限 ${Prefs.maxRec} 路，本房间先只监听排队，空出名额后自动补录")
+            if (firstTime) AppState.notifyUser("同时录制已达 ${Prefs.maxRec} 路上限，本房间排队等空位")
             host.onStateChanged()
             return
         }
+        recQueued = false
         recordWanted = v
-        patch { it.copy(recordWanted = v) }
+        patch { it.copy(recordWanted = v, recWait = false) }
         host.onStateChanged()
     }
 
@@ -259,6 +269,7 @@ class RoomSession(
     fun requestStopRecording() {
         // 用户主动停的：本场别再自动开录，否则「停止」按钮等于没用
         autoRecBlocked = true
+        recQueued = false
         setRecordWanted(false)
         if (state().recording) {
             patch { it.copy(status = "停止录制中…") }
@@ -444,11 +455,20 @@ class RoomSession(
                 }
                 wasLiving = true
 
-                // 开播自动录制：开着本房间的开关、当前没在录、本场也没被手动停过，就跟着开播自动开录
-                if (!recordWanted && state().autoRec && !autoRecBlocked) {
-                    log("检测到开播，按本房间设置自动开始录制")
-                    autoRecBlocked = false
-                    setRecordWanted(true)
+                // 开播自动录制 / 排队补录：
+                // 前者按本房间的开关，后者是被「同时录制上限」挡回来、等别人腾名额的
+                if (!recordWanted && !autoRecBlocked && (state().autoRec || recQueued)) {
+                    if (recQueued && !host.canStartRecord(rid)) {
+                        // 名额还没空出来，这轮继续只监听，不去碰拉流
+                    } else {
+                        log(
+                            if (recQueued) "录制名额空出来了，按排队自动开始录制"
+                            else "检测到开播，按本房间设置自动开始录制"
+                        )
+                        autoRecBlocked = false
+                        recQueued = false
+                        setRecordWanted(true)
+                    }
                 }
 
                 if (recordWanted) {
@@ -728,6 +748,8 @@ class RoomSession(
 
         patch { it.copy(sessionDir = null, bytes = 0L, recording = false) }
         logFile = null
+        // 这一路录制结束，名额空出来了：让正在排队等录制的房间立刻重试
+        host.onRecordSlotFree()
     }
 
     private suspend fun streamToFile(opt: StreamOption, file: File): StopReason =

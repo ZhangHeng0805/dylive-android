@@ -107,6 +107,9 @@ class MonitorService : Service(), SessionHost {
         private const val ACTION_REFRESH = "cn.zhangheng.dylive.action.REFRESH"
         private const val EXTRA_RID = "cn.zhangheng.dylive.extra.RID"
 
+        /** 通知栏动作里表示「所有房间」：多房间时按钮写「全部停止监听 / 停止全部录制」 */
+        private const val ALL_ROOMS = "*"
+
         /** 设置页「发送测试提醒」：不改变监听状态，只延迟几秒发一条提醒 */
         const val ACTION_TEST_EVENT = "cn.zhangheng.dylive.action.TEST_EVENT"
 
@@ -295,6 +298,14 @@ class MonitorService : Service(), SessionHost {
         return rec + wanted < Prefs.maxRec
     }
 
+    /** 一路录制结束：排队等名额的房间立刻重跑一轮，不用等到下一个 60 秒 */
+    override fun onRecordSlotFree() {
+        val waiting = SessionHub.rooms.value.filter { it.recWait }.map { it.rid }
+        if (waiting.isEmpty()) return
+        AppState.log("录制名额空出，唤醒排队房间 ${waiting.size} 个")
+        waiting.forEach { sessions[it]?.requestRefresh() }
+    }
+
     override fun seal(flv: File) {
         pendingSeals.incrementAndGet()
         AppState.log("提交封片 ${flv.name}（${flv.length() / 1024 / 1024}MB）")
@@ -441,11 +452,20 @@ class MonitorService : Service(), SessionHost {
 
         when (intent.action) {
             ACTION_STOP -> {
-                if (sessions.size <= 1) stopAll() else stopRoom(rid)
+                // 多房间时通知栏按钮是「全部停止监听」（传 ALL_ROOMS），
+                // 单房间就直接收工；老入口只带一个房间号时只停那一个
+                if (rid == ALL_ROOMS || sessions.size <= 1) stopAll() else stopRoom(rid)
             }
             ACTION_STOP_RECORD -> {
-                val s = sessions[rid]
-                if (s != null) s.requestStopRecording() else AppState.log("当前没有在录制")
+                when {
+                    rid == ALL_ROOMS && sessions.isNotEmpty() ->
+                        sessions.values.forEach { it.requestStopRecording() }
+                    rid == ALL_ROOMS -> AppState.log("当前没有在录制")
+                    else -> {
+                        val s = sessions[rid]
+                        if (s != null) s.requestStopRecording() else AppState.log("当前没有在录制")
+                    }
+                }
                 updateNotification()
             }
             ACTION_REFRESH -> {
@@ -886,6 +906,8 @@ class MonitorService : Service(), SessionHost {
         val who = st.nick.ifBlank { st.rid }
         return when {
             st.recording -> "$who · 录制中 ${durText(st.recMs)} · ${sizeText(st.bytes)} · ${st.quality}"
+            // 在播但录不了：说明是排队等录制名额，不是用户没点录制
+            st.living && st.recWait -> "$who · 直播中未录制 · 排队等录制名额"
             st.living -> "$who · 直播中未录制 · ${st.quality}"
             st.monitoring -> "$who · 等待开播"
             else -> "$who · 已停止"
@@ -909,21 +931,38 @@ class MonitorService : Service(), SessionHost {
 
     private fun buildNotification(text: String): Notification {
         val rooms = SessionHub.rooms.value
-        val active = rooms.filter { it.monitoring || it.recording }
+        // 通知里只留活着的房间，且「在录的排前面」：下拉通知栏第一眼要看到正在写盘的那路
+        val active = rooms
+            .filter { it.monitoring || it.recording }
+            .sortedWith(
+                compareByDescending<RoomState> { it.recording }
+                    .thenByDescending { it.living }
+                    .thenBy { it.rid }
+            )
         val focus = SessionHub.byRid(SessionHub.focusRid.value) ?: active.firstOrNull() ?: rooms.firstOrNull()
+        val recs = active.filter { it.recording }
+        val multi = active.size > 1
 
         val open = PendingIntent.getActivity(
             this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        // 停止监听：多房间时一定是「全部停止」，单房间就是这一个
+        val stopAllTarget = multi || active.isEmpty()
         val stopIntent = Intent(this, MonitorService::class.java).setAction(ACTION_STOP)
-            .putExtra(EXTRA_RID, focus?.rid.orEmpty())
+            .putExtra(EXTRA_RID, if (stopAllTarget) ALL_ROOMS else active.first().rid)
         val stop = PendingIntent.getService(
             this, 2, stopIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        // 停止录制：只有一路在录就停那一路（大概率就是用户想停的），多路在录才停全部
+        val recTargetRid = when {
+            recs.size > 1 -> ALL_ROOMS
+            recs.size == 1 -> recs.first().rid
+            else -> focus?.rid.orEmpty()
+        }
         val stopRecIntent = Intent(this, MonitorService::class.java).setAction(ACTION_STOP_RECORD)
-            .putExtra(EXTRA_RID, focus?.rid.orEmpty())
+            .putExtra(EXTRA_RID, recTargetRid)
         val stopRec = PendingIntent.getService(
             this, 3, stopRecIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -931,7 +970,7 @@ class MonitorService : Service(), SessionHost {
 
         // 标题：单房间带主播昵称（锁屏/下拉一眼知道在录谁）；多房间只报路数
         val title = when {
-            active.size > 1 -> "星曦向荣直播监听 · ${active.size} 个直播间"
+            multi -> "星曦向荣直播监听 · ${active.size} 个直播间"
             focus == null -> "星曦向荣直播监听"
             focus.nick.isBlank() -> "星曦向荣直播监听"
             else -> {
@@ -941,11 +980,14 @@ class MonitorService : Service(), SessionHost {
         }
         // 收起态一行要能看清"有没有在录、录了多久、多大"：
         // 多房间且有录制时给「N 个直播间 · x 路录制 · 时长 · 已写大小」，没有录制才列房间名
-        val brief = if (active.size > 1) {
-            val recs = active.filter { it.recording }
+        val brief = if (multi) {
             if (recs.isEmpty()) {
-                active.joinToString(" ｜ ") { it.nick.ifBlank { it.rid } }
+                // 名字最多列 3 个，剩下的折成「等 N 个」，别让收起态溢出成三行
+                val names = active.map { it.nick.ifBlank { it.rid } }
+                if (names.size <= 3) names.joinToString(" ｜ ")
+                else names.take(3).joinToString(" ｜ ") + " 等 ${names.size} 个"
             } else {
+                // 时长取最长的那一路，大小是所有在录房间的合计
                 "${active.size} 个直播间 · ${recs.size} 路录制 · " +
                     "${durText(recs.maxOf { it.recMs })} · 已写 ${sizeText(recs.sumOf { it.bytes })}"
             }
@@ -959,14 +1001,16 @@ class MonitorService : Service(), SessionHost {
             .setShowWhen(false)
             .setContentIntent(open)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (active.size > 1) {
+        if (multi) {
             val style = NotificationCompat.InboxStyle()
             active.take(6).forEach { style.addLine(roomLine(it)) }
             if (active.size > 6) style.setSummaryText("另有 ${active.size - 6} 个房间")
             builder.setStyle(style)
         }
-        if (active.any { it.recording }) builder.addAction(0, "停止录制", stopRec)
-        builder.addAction(0, "停止监听", stop)
+        if (recs.isNotEmpty()) {
+            builder.addAction(0, if (recs.size > 1) "停止全部录制" else "停止录制", stopRec)
+        }
+        builder.addAction(0, if (stopAllTarget) "全部停止监听" else "停止监听", stop)
         return builder.build()
     }
 

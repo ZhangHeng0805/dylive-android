@@ -312,6 +312,7 @@ fun HomeScreen() {
                     avatar = st.avatar,
                     pollSec = st.pollSec,
                     autoRec = st.autoRec,
+                    recWait = st.recWait,
                     onStartMonitor = start@{
                         if (roomLimitBlocked()) return@start
                         rid = st.rid
@@ -1243,6 +1244,8 @@ private fun RoomCard(
     pollSec: Int,
     /** 本房间是否开了开播自动录制 */
     autoRec: Boolean,
+    /** 想录但卡在同时录制路数上限上，正在排队等空位 */
+    recWait: Boolean = false,
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
@@ -1544,6 +1547,7 @@ private fun RoomCard(
                             when {
                                 recording -> "● 正在录制"
                                 recordWanted -> "● 等待开播录制"
+                                recWait -> "● 排队等录制"
                                 monitoring -> "● 仅监听"
                                 else -> "● 未录制"
                             },
@@ -1552,6 +1556,7 @@ private fun RoomCard(
                             color = when {
                                 recording -> Panel.Danger
                                 recordWanted -> Panel.Warn
+                                recWait -> Panel.Warn
                                 monitoring -> Panel.Primary
                                 else -> Panel.Muted
                             }
@@ -1566,6 +1571,8 @@ private fun RoomCard(
                                 if (spec.fps > 0) append(" ｜ ${spec.fps}fps")
                                 if (spec.kbps > 0) append(" ｜ ${spec.kbps} kbps")
                             }
+                            // 被同时录制路数挡住时，把「为什么没录、什么时候会录」写在卡片上
+                            recWait -> "已有 ${Prefs.maxRec} 路在录，本房间排队中 · 空出名额自动开始"
                             spec.isEmpty -> status
                             else -> "流规格：${spec.text()}"
                         },

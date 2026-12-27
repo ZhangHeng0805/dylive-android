@@ -42,4 +42,10 @@ interface SessionHost {
      * [rid] 已经在录时不算占新名额，方便会话在同一房间上判断。
      */
     fun canStartRecord(rid: String): Boolean
+
+    /**
+     * 有一路录制结束、名额空出来了：让正在排队等录制的房间立刻重试，
+     * 别等下一个探测周期（60 秒）才补录。
+     */
+    fun onRecordSlotFree() {}
 }

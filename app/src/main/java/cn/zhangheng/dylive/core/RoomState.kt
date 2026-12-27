@@ -60,7 +60,12 @@ data class RoomState(
     /** 本房间的下播后是否继续守下一场 */
     val loop: Boolean = true,
     /** 本房间开播是否自动开始录制 */
-    val autoRec: Boolean = false
+    val autoRec: Boolean = false,
+    /**
+     * 想录、但卡在「同时录制路数上限」上：本房间先只监听排队，
+     * 别的房间停止录制腾出路数后自动补录（界面据此显示「排队等录制」）
+     */
+    val recWait: Boolean = false
 )
 
 /**
