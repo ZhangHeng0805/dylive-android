@@ -90,6 +90,69 @@ object Prefs {
         get() = sp.getBoolean("loop_listen", true)
         set(v) = sp.edit().putBoolean("loop_listen", v).apply()
 
+    // ------------------------------------------------------------ 每个房间独立的三项监听设置
+    // 监听频率 / 循环监听 / 开播自动录制都按房间存：没单独设过的房间回退到上面的全局默认值，
+    // 这样老用户升级上来行为不变，又能在单个房间上单独调。
+
+    fun pollSecOf(rid: String): Int =
+        sp.getInt("poll_$rid", pollSec).coerceIn(POLL_MIN, POLL_MAX)
+
+    fun setPollSecOf(rid: String, sec: Int) {
+        sp.edit().putInt("poll_$rid", sec.coerceIn(POLL_MIN, POLL_MAX)).apply()
+    }
+
+    fun loopOf(rid: String): Boolean = sp.getBoolean("loop_$rid", loopListen)
+
+    fun setLoopOf(rid: String, on: Boolean) {
+        sp.edit().putBoolean("loop_$rid", on).apply()
+    }
+
+    fun autoRecordOf(rid: String): Boolean = sp.getBoolean("auto_$rid", autoRecord)
+
+    fun setAutoRecordOf(rid: String, on: Boolean) {
+        sp.edit().putBoolean("auto_$rid", on).apply()
+    }
+
+    // ------------------------------------------------------------ 多房间上限（设置页隐藏区）
+    // 上限不进大厅可见设置：普通用户一次只盯一两个房间，调这个只会把自己坑到卡顿。
+
+    /** 同时监听的房间数上限 */
+    var maxRooms: Int
+        get() = sp.getInt("max_rooms", MAX_ROOMS_DEFAULT).coerceIn(1, MAX_ROOMS_CAP)
+        set(v) = sp.edit().putInt("max_rooms", v.coerceIn(1, MAX_ROOMS_CAP)).apply()
+
+    /** 同时录制的路数上限，不超过监听上限 */
+    var maxRec: Int
+        get() = sp.getInt("max_rec", MAX_REC_DEFAULT).coerceIn(1, maxRooms)
+        set(v) = sp.edit().putInt("max_rec", v.coerceIn(1, maxRooms)).apply()
+
+    const val MAX_ROOMS_DEFAULT = 3
+    const val MAX_ROOMS_CAP = 5
+    const val MAX_REC_DEFAULT = 2
+
+    // ------------------------------------------------------------ 正在监听的房间（重启后恢复）
+    // 前台服务被系统杀掉后 START_STICKY 回来时没有 intent，只能靠这份列表把监听还原。
+
+    fun watchingRids(): List<String> {
+        val raw = sp.getString("watching_rids", "") ?: ""
+        return raw.split(',', '\n').map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    fun setWatchingRids(rids: Collection<String>) {
+        val clean = rids.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(MAX_ROOMS_CAP)
+        sp.edit().putString("watching_rids", clean.joinToString(",")).apply()
+    }
+
+    fun addWatchingRid(rid: String) {
+        if (rid.isBlank()) return
+        setWatchingRids(watchingRids() + rid)
+    }
+
+    fun removeWatchingRid(rid: String) {
+        if (rid.isBlank()) return
+        setWatchingRids(watchingRids() - rid)
+    }
+
     /** 开播提醒：主播一开播就发通知（独立于常驻的监听通知） */
     var notifyLive: Boolean
         get() = sp.getBoolean("notify_live", true)

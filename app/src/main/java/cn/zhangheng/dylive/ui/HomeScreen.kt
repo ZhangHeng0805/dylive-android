@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,12 +39,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +82,8 @@ import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.RoomInput
 import cn.zhangheng.dylive.core.RoomLauncher
 import cn.zhangheng.dylive.core.RoomProbe
+import cn.zhangheng.dylive.core.RoomState
+import cn.zhangheng.dylive.core.SessionHub
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.service.MonitorService
@@ -109,8 +114,13 @@ fun HomeScreen() {
     var parseError by remember { mutableStateOf("") }
     // 运行日志默认折叠，点标题展开；状态放这儿，滚出屏幕也不丢
     var logsOpen by remember { mutableStateOf(false) }
-    // 解析成功但当前正在监听/录制：先挂起，等二次确认后再真正换房间
-    var pendingRid by remember { mutableStateOf("") }
+    // 正在看哪个房间的健康总览 / 房间设置（空串 = 不显示）
+    var healthRid by remember { mutableStateOf("") }
+    var settingsRid by remember { mutableStateOf("") }
+
+    // 多房间：卡片区直接按这份列表渲染，几张卡片就是几个房间
+    val rooms by SessionHub.rooms.collectAsState()
+    val focusState by AppState.focusRoom.collectAsState()
 
     val status by AppState.status.collectAsState()
     val living by AppState.living.collectAsState()
@@ -139,11 +149,16 @@ fun HomeScreen() {
     val recents by AppState.recents.collectAsState()
     // 卡片上的「更新于」+ 手动刷新按钮
     val lastRefreshAt by AppState.lastRefreshAt.collectAsState()
-    var refreshing by remember { mutableStateOf(false) }
     // 健康检查：后台每 15 秒体检一次的结果，卡片健康条 / 标题入口 / 总览弹窗共用
-    // 现在每个房间一份（多房间后各自独立），界面读的是当前聚焦房间那份
-    val health = AppState.focusRoom.collectAsState().value?.health
-    var showHealth by remember { mutableStateOf(false) }
+    // 每个房间一份（多房间后各自独立），分区标题上的胶囊读当前聚焦房间那份
+    val health = focusState?.health
+    // 指纹提示：房间数/录制路数到上限、服务端拒绝等一次性提示，收到就弹 Toast
+    val notice by AppState.notice.collectAsState()
+    LaunchedEffect(notice?.id) {
+        val n = notice ?: return@LaunchedEffect
+        Toast.makeText(ctx, n.text, Toast.LENGTH_LONG).show()
+        AppState.consumeNotice(n.id)
+    }
 
     // 「已录制 时长」用 AppState.recMs（服务每秒更新），这里不再自己起秒表
     val notifPerm = rememberLauncherForActivityResult(
@@ -156,13 +171,27 @@ fun HomeScreen() {
         }
         // 设置页改过的刷新间隔先在界面上生效，别等下一轮探测
         AppState.pollSec.value = Prefs.pollSec
-        // 上次识别过的主播名/头像先铺上，别让卡片空着
-        RoomCache.restoreIntoRoom(Prefs.webRid)
+        // 上次监听过的房间（可能不止一个）先铺到列表里：昵称/头像用缓存，状态是未监听
+        val saved = Prefs.watchingRids().ifEmpty {
+            listOf(Prefs.webRid).filter { it.isNotBlank() }
+        }
+        saved.forEach { RoomCache.restoreIntoRoom(it) }
     }
 
     // 打开「新增监听」对话框时重读一次最近记录，保证看到的是最新的昵称
     LaunchedEffect(showAdd) {
         AppState.syncRecents()
+    }
+
+    /** 房间数到上限就先提醒，别让用户点了没反应（多房间后不再是"悄悄替换"） */
+    fun roomLimitBlocked(): Boolean {
+        val watching = SessionHub.rooms.value.count { it.monitoring }
+        val max = Prefs.maxRooms
+        if (watching >= max) {
+            Toast.makeText(ctx, "最多同时监听 $max 个直播间，先停一个再加", Toast.LENGTH_LONG).show()
+            return true
+        }
+        return false
     }
 
     val statusText = when {
@@ -225,135 +254,152 @@ fun HomeScreen() {
                 }
             }
 
-            // ---------------- 分组标题 ----------------
-            item {
-                Row(
-                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (living) Panel.Ok else Panel.Muted)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (living) "直播房间" else "离线房间",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Panel.Text
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    // 分区标题右侧就是健康入口（对应 PC 的 .lml-health-chip），点开健康总览
-                    val chip = healthChip(health, monitoring)
-                    Tag(
-                        chip.text,
-                        chip.fg,
-                        chip.bg,
-                        9,
-                        modifier = Modifier.clickable { showHealth = true },
-                        dot = chip.dot
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${if (rid.isBlank()) 0 else 1} 个房间",
-                        fontSize = 10.sp,
-                        color = Panel.Muted
-                    )
+            // ---------------- 房间列表（和 PC 面板一样分「直播房间 / 离线房间」两组） ----------------
+            if (rooms.isEmpty()) {
+                item {
+                    PanelCard {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("还没有直播间", fontSize = 12.sp, color = Panel.Sub)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "点上面「新增直播监听」填房间号、链接或分享口令",
+                                fontSize = 10.sp,
+                                color = Panel.Muted
+                            )
+                        }
+                    }
                 }
             }
+            // 正在播的（含正在录的）排在上面，其余在下面；每组各自一张卡，互不影响
+            val liveRooms = rooms.filter { it.living || it.recording }
+            val idleRooms = rooms.filterNot { it.living || it.recording }
 
-            // ---------------- 房间卡片 ----------------
-            item {
+            // 一张卡片的渲染：两组共用，避免两处写两遍
+            val renderCard: @Composable (RoomState) -> Unit = { st ->
+                // 卡片上的刷新按钮是"这张卡片"的局部状态，别让两个房间互相点不动
+                var refreshing by remember(st.rid) { mutableStateOf(false) }
                 RoomCard(
-                    nick = nick.ifBlank { if (rid.isBlank()) "未添加直播间" else "等待识别主播" },
-                    rid = curRid.ifBlank { rid },
-                    title = title,
-                    online = online,
-                    totalUser = totalUser,
-                    likes = likes,
-                    living = living,
-                    recording = recording,
-                    recordWanted = recordWanted,
-                    monitoring = monitoring,
-                    quality = quality,
-                    spec = spec,
-                    status = status,
-                    bytes = bytes,
-                    recMs = recMs,
-                    startAt = startAt,
-                    sessionDir = sessionDir,
-                    coverPath = coverPath,
-                    cover = cover,
-                    avatar = avatar,
-                    onStartMonitor = {
-                        if (rid.isBlank()) {
-                            draftInput = ""
-                            parseError = ""
-                            showAdd = true
-                        } else {
-                            Prefs.webRid = rid
-                            MonitorService.start(ctx)
-                        }
+                    nick = st.nick.ifBlank { "等待识别主播" },
+                    rid = st.rid,
+                    title = st.title,
+                    online = st.online,
+                    totalUser = st.totalUser,
+                    likes = st.likes,
+                    living = st.living,
+                    recording = st.recording,
+                    recordWanted = st.recordWanted,
+                    monitoring = st.monitoring,
+                    quality = st.quality,
+                    spec = st.spec,
+                    status = st.status,
+                    bytes = st.bytes,
+                    recMs = st.recMs,
+                    startAt = st.startAt,
+                    sessionDir = st.sessionDir,
+                    coverPath = st.coverPath,
+                    cover = st.cover,
+                    avatar = st.avatar,
+                    pollSec = st.pollSec,
+                    autoRec = st.autoRec,
+                    onStartMonitor = start@{
+                        if (roomLimitBlocked()) return@start
+                        rid = st.rid
+                        Prefs.webRid = st.rid
+                        SessionHub.setFocus(st.rid)
+                        MonitorService.start(ctx, st.rid)
                     },
-                    onStopMonitor = { MonitorService.stop(ctx) },
+                    onStopMonitor = { MonitorService.stop(ctx, st.rid) },
                     onToggleRecord = {
-                        if (rid.isBlank()) {
-                            draftInput = ""
-                            parseError = ""
-                            showAdd = true
-                        } else {
-                            Prefs.webRid = rid
-                            if (recordWanted) MonitorService.stopRecord(ctx)
-                            else MonitorService.startRecord(ctx)
-                        }
+                        rid = st.rid
+                        Prefs.webRid = st.rid
+                        SessionHub.setFocus(st.rid)
+                        if (st.recordWanted) MonitorService.stopRecord(ctx, st.rid)
+                        else MonitorService.startRecord(ctx, st.rid)
                     },
                     onOpenDir = {
+                        SessionHub.setFocus(st.rid)
+                        Prefs.webRid = st.rid
                         ctx.startActivity(Intent(ctx, ArchiveActivity::class.java))
                     },
-                    onEnterRoom = {
-                        RoomLauncher.openLive(ctx, curRid.ifBlank { rid })
-                    },
+                    onEnterRoom = { RoomLauncher.openLive(ctx, st.rid) },
                     onPurePlay = {
-                        ctx.startActivity(PlayActivity.intent(ctx, curRid.ifBlank { rid }))
+                        SessionHub.setFocus(st.rid)
+                        ctx.startActivity(PlayActivity.intent(ctx, st.rid))
                     },
-                    aRouteFailed = aRouteFailed,
+                    aRouteFailed = st.aRouteFailed,
                     onFallback = {
                         // 带着这张卡片的房间号进去：兜底抓到的流只落到这个房间上
-                        ctx.startActivity(WebFallbackActivity.intent(ctx, curRid.ifBlank { rid }))
+                        ctx.startActivity(WebFallbackActivity.intent(ctx, st.rid))
                     },
-                    lastRefreshAt = lastRefreshAt,
+                    lastRefreshAt = st.lastRefreshAt,
                     refreshing = refreshing,
-                    health = health,
-                    onOpenHealth = { showHealth = true },
+                    health = st.health,
+                    onOpenHealth = { healthRid = st.rid },
+                    onOpenSettings = { settingsRid = st.rid },
+                    onRemoveRoom = {
+                        // 移除 = 停掉这个房间并把它从列表里拿掉（未监听态才给这个入口）
+                        MonitorService.removeRoom(ctx, st.rid)
+                    },
                     onRefresh = refresh@{
                         if (refreshing) return@refresh
-                        val target = curRid.ifBlank { rid }
-                        if (target.isBlank()) {
-                            draftInput = ""
-                            parseError = ""
-                            showAdd = true
-                            return@refresh
-                        }
                         refreshing = true
                         scope.launch {
-                            if (monitoring) {
+                            if (st.monitoring) {
                                 // 监听中：让这个房间的会话跳过本轮等待，立刻重跑（和 PC 端「刷新该房间」一个意思）
-                                val before = AppState.lastRefreshAt.value
-                                MonitorService.refresh(ctx, target)
+                                val before = st.lastRefreshAt
+                                MonitorService.refresh(ctx, st.rid)
                                 withTimeoutOrNull(8_000L) {
-                                    AppState.lastRefreshAt.first { it > before }
+                                    SessionHub.rooms.first { list ->
+                                        (list.firstOrNull { it.rid == st.rid }?.lastRefreshAt ?: 0L) > before
+                                    }
                                 }
                             } else {
                                 // 没开监听：只拉一次昵称/头像/封面，不动「是否在播」这类本场状态
-                                val ok = RoomProbe.once(target)
+                                val ok = RoomProbe.once(st.rid)
                                 if (!ok) Toast.makeText(ctx, "刷新失败，检查网络后重试", Toast.LENGTH_SHORT).show()
                             }
                             refreshing = false
                         }
                     }
                 )
+            }
+
+            if (liveRooms.isNotEmpty()) {
+                item {
+                    RoomSectionHeader(
+                        title = "直播房间",
+                        onAir = true,
+                        count = liveRooms.size,
+                        total = rooms.size,
+                        cap = Prefs.maxRooms,
+                        chip = healthChip(health, monitoring),
+                        onChip = {
+                            focusState?.rid?.let { if (it.isNotBlank()) healthRid = it }
+                        }
+                    )
+                }
+                items(liveRooms, key = { it.rid }) { st -> renderCard(st) }
+            }
+            if (idleRooms.isNotEmpty()) {
+                item {
+                    RoomSectionHeader(
+                        title = "离线房间",
+                        onAir = false,
+                        count = idleRooms.size,
+                        total = rooms.size,
+                        cap = Prefs.maxRooms,
+                        chip = healthChip(health, monitoring),
+                        onChip = {
+                            focusState?.rid?.let { if (it.isNotBlank()) healthRid = it }
+                        }
+                    )
+                }
+                items(idleRooms, key = { it.rid }) { st -> renderCard(st) }
             }
 
             // ---------------- 运行日志 ----------------
@@ -431,7 +477,7 @@ fun HomeScreen() {
         }
     }
 
-    // 真正落地房间切换：写 prefs、记日志、拉起监听（服务里检测到房间号变了会先给当前这场收尾）
+    // 真正落地「新增/开始监听」：写 prefs、记日志、把监听交给服务（同一个房间就是重开一轮）
     fun switchRoom(id: String, prev: String) {
         val from = AppState.nickName.value.ifBlank { prev }
         rid = id
@@ -449,22 +495,19 @@ fun HomeScreen() {
         MonitorService.start(ctx, id)
     }
 
+    /** 房间数到上限就先提醒，别让用户点了没反应 */
     if (showAdd) {
         // 最近监听来自 AppState.recents：服务补到昵称、点「清空」都会实时刷新列表
-        // 本版只监听一个直播间：已有房间时「新增」其实是替换，必须在对话框里讲清楚
-        val hasRoom = Prefs.webRid.isNotBlank() || rid.isNotBlank()
-        val curLabel = nick.ifBlank { Prefs.webRid }.ifBlank { rid }.ifBlank { "当前直播间" }
+        // 多房间之后「新增」就是真新增：同房间号等于重开一轮，房间数到上限才拦
+        val hasRoom = SessionHub.rooms.value.isNotEmpty() || Prefs.webRid.isNotBlank()
+        val watching = SessionHub.rooms.value.count { it.monitoring }
+        val maxRooms = Prefs.maxRooms
         val warnText = when {
             !hasRoom -> ""
-            recording -> "正在录制「$curLabel」。本版一次只监听一个直播间，替换会先停止当前录制，再切到新直播间。"
-            monitoring -> "正在监听「$curLabel」。本版一次只监听一个直播间，替换后当前场次信息会清空，不会同时监听两个。"
-            else -> "已有直播间「$curLabel」。本版一次只监听一个直播间，替换后不会同时保留两个。"
+            watching >= maxRooms -> "已经同时监听 $watching 个直播间，达到上限 $maxRooms。要加新的，请先停掉其中一个。"
+            else -> "已监听 $watching / $maxRooms 个。可以再添加，多个直播间会同时监听、各自独立设置。"
         }
-        val confirmText = when {
-            !hasRoom -> "开始监听"
-            recording -> "停止录制并切换"
-            else -> "替换并开始监听"
-        }
+        val confirmText = "开始监听"
         AlertDialog(
             onDismissRequest = { if (!parsing) showAdd = false },
             title = { Text("新增直播监听") },
@@ -621,15 +664,16 @@ fun HomeScreen() {
                                 is RoomInput.Result.Ok -> {
                                     val id = r.rid
                                     val prev = Prefs.webRid
+                                    // 已经有这个房间的会话就直接重开这一轮；新房间才受数量上限约束
+                                    val exists = SessionHub.byRid(id)?.monitoring == true
+                                    if (!exists && roomLimitBlocked()) {
+                                        parseError = "最多同时监听 ${Prefs.maxRooms} 个直播间，先停一个再加"
+                                        return@launch
+                                    }
                                     draftInput = ""
                                     parseError = ""
                                     showAdd = false
-                                    // 监听中/录制中直接换房间会打断当前任务，先弹二次确认
-                                    if (prev.isNotBlank() && prev != id && (monitoring || recording)) {
-                                        pendingRid = id
-                                    } else {
-                                        switchRoom(id, prev)
-                                    }
+                                    switchRoom(id, prev)
                                 }
                             }
                         }
@@ -643,54 +687,143 @@ fun HomeScreen() {
         )
     }
 
-    // 替换二次确认：只有当前正在监听/录制时才会走到这里
-    if (pendingRid.isNotBlank()) {
-        val fromLabel = nick.ifBlank { Prefs.webRid }.ifBlank { "当前直播间" }
-        AlertDialog(
-            onDismissRequest = { pendingRid = "" },
-            title = { Text(if (recording) "确认停止录制并替换？" else "确认替换直播间？") },
-            text = {
-                Column {
-                    Text(
-                        if (recording) {
-                            "正在录制「$fromLabel」。替换会先收尾保存当前录像并停止录制，再切到新直播间；已写入的视频保留。"
-                        } else {
-                            "正在监听「$fromLabel」。替换会停止当前监听并清空本场信息（开播时间、在线人数、清晰度等），再切到新直播间。"
-                        },
-                        fontSize = 12.sp,
-                        color = Panel.Text
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text("新直播间：$pendingRid", fontSize = 11.sp, color = Panel.Primary)
-                }
+    // 房间设置：监听频率 / 循环监听 / 开播自动录制，每个房间各存一份
+    val settingsRoom = rooms.firstOrNull { it.rid == settingsRid }
+    if (settingsRoom != null) {
+        RoomSettingsDialog(
+            state = settingsRoom,
+            onApply = { poll, loop, auto ->
+                MonitorService.setRoomSettings(ctx, settingsRoom.rid, poll, loop, auto)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    val target = pendingRid
-                    pendingRid = ""
-                    switchRoom(target, Prefs.webRid)
-                }) {
-                    Text(
-                        if (recording) "停止录制并切换" else "确认替换",
-                        color = if (recording) Panel.Danger else Panel.Primary
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRid = "" }) { Text("取消，保持当前直播间") }
-            }
+            onDismiss = { settingsRid = "" }
         )
     }
 
-    // 健康总览：卡片健康条和标题上的健康入口都开这一个弹窗
-    if (showHealth) {
+    // 健康总览：卡片健康条和标题上的健康入口都开这一个弹窗（按房间取快照）
+    val overview = rooms.firstOrNull { it.rid == healthRid }
+    if (overview != null) {
         HealthOverviewDialog(
-            health = health,
-            monitoring = monitoring,
-            roomName = nick.ifBlank { Prefs.webRid }.ifBlank { "当前直播间" },
-            onDismiss = { showHealth = false }
+            health = overview.health,
+            monitoring = overview.monitoring,
+            roomName = overview.nick.ifBlank { overview.rid },
+            onDismiss = { healthRid = "" }
         )
     }
+}
+
+/** 房间分区标题：圆点 + 组名 + 健康胶囊 + 「x / 上限 个房间」 */
+@Composable
+private fun RoomSectionHeader(
+    title: String,
+    onAir: Boolean,
+    count: Int,
+    total: Int,
+    cap: Int,
+    chip: HealthChip,
+    onChip: () -> Unit
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(if (onAir) Panel.Ok else Panel.Muted)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+        Spacer(Modifier.width(8.dp))
+        // 分区标题右侧就是健康入口（对应 PC 的 .lml-health-chip），点开当前房间的健康总览
+        Tag(chip.text, chip.fg, chip.bg, 9, modifier = Modifier.clickable(onClick = onChip), dot = chip.dot)
+        Spacer(Modifier.weight(1f))
+        Text(
+            if (onAir) "$count / $cap 个在播" else "$count / $cap 个房间",
+            fontSize = 10.sp,
+            color = Panel.Muted
+        )
+    }
+}
+
+/**
+ * 房间设置：监听频率 / 循环监听 / 开播自动录制，一个房间一份。
+ *
+ * 这三项原来在设置页是全局的，多房间之后必须按房间来：一个房间 30 秒盯得很紧，
+ * 另一个房间 300 秒省流量，全局值做不到；开播自动录制同理。
+ */
+@Composable
+private fun RoomSettingsDialog(
+    state: RoomState,
+    onApply: (pollSec: Int, loop: Boolean, autoRec: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var poll by remember(state.rid) { mutableIntStateOf(state.pollSec) }
+    var loop by remember(state.rid) { mutableStateOf(state.loop) }
+    var auto by remember(state.rid) { mutableStateOf(state.autoRec) }
+    val presets = listOf(30, 45, 60, 120, 300)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("房间设置 · ${state.nick.ifBlank { state.rid }}") },
+        text = {
+            Column {
+                Text("监听频率", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEach { sec ->
+                        Tag(
+                            "${sec}s",
+                            if (poll == sec) Color.White else Panel.Sub,
+                            if (poll == sec) Panel.Primary else Panel.SoftGray,
+                            10,
+                            modifier = Modifier.clickable { poll = sec }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "多久探测一次房间状态，默认 60 秒，最小 30 秒。",
+                    fontSize = 9.sp,
+                    color = Panel.Muted
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("循环监听", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+                        Text(
+                            "本场下播后继续守着等下一场；关掉则播完就停止监听。",
+                            fontSize = 9.sp,
+                            color = Panel.Muted
+                        )
+                    }
+                    Switch(checked = loop, onCheckedChange = { loop = it })
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("开播自动录制", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+                        Text(
+                            "检测到开播就自动开始录制；同时录制最多 ${Prefs.maxRec} 路，超出的房间只监听。",                            fontSize = 9.sp,
+                            color = Panel.Muted
+                        )
+                    }
+                    Switch(checked = auto, onCheckedChange = { auto = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onApply(poll, loop, auto)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 /** 分区标题上的健康入口状态（对应 PC 的 .lml-health-chip） */
@@ -1100,6 +1233,10 @@ private fun RoomCard(
     coverPath: String?,
     cover: Bitmap?,
     avatar: Bitmap?,
+    /** 本房间自己的监听频率（秒） */
+    pollSec: Int,
+    /** 本房间是否开了开播自动录制 */
+    autoRec: Boolean,
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
@@ -1112,12 +1249,12 @@ private fun RoomCard(
     refreshing: Boolean,
     health: HealthMonitor.Snapshot?,
     onOpenHealth: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onRemoveRoom: () -> Unit,
     onRefresh: () -> Unit
 ) {
     // 清晰度没拿到时用长破折号占位，别显示光秃秃的 "-"
     val qText = if (quality.isBlank() || quality.trim() == "-") "—" else Quality.zh(quality)
-    // 刷新间隔在设置页可改，卡片上的「刷新 120s」跟着变
-    val pollSec by AppState.pollSec.collectAsState()
     PanelCard(Modifier.fillMaxWidth()) {
         Column {
             // PC 的直播中卡片顶部有 3px 绿色顶条
@@ -1195,10 +1332,10 @@ private fun RoomCard(
                     Spacer(Modifier.height(3.dp))
                     // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
                     Text(
-                        if (lastRefreshAt > 0L) {
-                            "更新于 ${refreshTimeText(lastRefreshAt)} · 频率 ${pollSec}s"
-                        } else {
-                            "频率 ${pollSec}s"
+                        buildString {
+                            if (lastRefreshAt > 0L) append("更新于 ${refreshTimeText(lastRefreshAt)} · ")
+                            append("频率 ${pollSec}s")
+                            if (autoRec) append(" · 开播自动录")
                         },
                         fontSize = 9.sp,
                         color = Panel.Muted,
@@ -1234,6 +1371,34 @@ private fun RoomCard(
                             color = if (refreshing) Panel.Muted else Panel.Sub,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    // 房间设置：监听频率 / 循环监听 / 开播自动录制（每个房间一份）
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White)
+                            .border(1.dp, Panel.Line, RoundedCornerShape(7.dp))
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⚙", fontSize = 13.sp, color = Panel.Sub)
+                    }
+                    // 移除房间：未监听时才给，监听中的房间要先停再移除
+                    if (!monitoring) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color.White)
+                                .border(1.dp, Panel.Line, RoundedCornerShape(7.dp))
+                                .clickable(onClick = onRemoveRoom),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("✕", fontSize = 12.sp, color = Panel.Muted)
+                        }
                     }
                 }
             }

@@ -93,8 +93,12 @@ class MonitorService : Service(), SessionHost {
         /** 启动时补封只看最近一天内的残片 */
         private const val LEFTOVER_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 
-        /** 同时监听的房间上限（P1 先保持 1，界面还是单卡片；放开到 5 是下一步） */
-        const val MAX_ROOMS = 1
+        /**
+         * 同时监听的房间上限。
+         *
+         * 不再是编译期常量：设置页隐藏区里可以调（1–5，默认 3），多房间是这一版的主要能力。
+         */
+        private val maxRooms: Int get() = Prefs.maxRooms
 
         private const val ACTION_START = "cn.zhangheng.dylive.action.START"
         private const val ACTION_STOP = "cn.zhangheng.dylive.action.STOP"
@@ -160,6 +164,44 @@ class MonitorService : Service(), SessionHost {
         }
 
         fun refresh(ctx: Context) = refresh(ctx, Prefs.webRid)
+
+        private const val ACTION_ROOM_SETTINGS = "cn.zhangheng.dylive.action.ROOM_SETTINGS"
+        private const val ACTION_DROP_ROOM = "cn.zhangheng.dylive.action.DROP_ROOM"
+        private const val EXTRA_POLL = "cn.zhangheng.dylive.extra.POLL"
+        private const val EXTRA_LOOP = "cn.zhangheng.dylive.extra.LOOP"
+        private const val EXTRA_AUTO = "cn.zhangheng.dylive.extra.AUTO"
+
+        /**
+         * 改某个房间自己的监听频率 / 循环监听 / 开播自动录制。
+         *
+         * 先把设置落到磁盘和内存里（服务没在跑时也要立刻生效），再叫服务把活着的会话按新设置跑。
+         */
+        fun setRoomSettings(ctx: Context, rid: String, pollSec: Int, loop: Boolean, autoRec: Boolean) {
+            if (rid.isBlank()) return
+            Prefs.setPollSecOf(rid, pollSec)
+            Prefs.setLoopOf(rid, loop)
+            Prefs.setAutoRecordOf(rid, autoRec)
+            SessionHub.patch(rid) { it.copy(pollSec = pollSec, loop = loop, autoRec = autoRec) }
+            AppState.log("房间 $rid 设置：频率 ${pollSec}s / 循环监听 ${if (loop) "开" else "关"} / 开播自动录制 ${if (autoRec) "开" else "关"}")
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_ROOM_SETTINGS)
+                .putExtra(EXTRA_RID, rid)
+                .putExtra(EXTRA_POLL, pollSec)
+                .putExtra(EXTRA_LOOP, loop)
+                .putExtra(EXTRA_AUTO, autoRec)
+            quietly { ctx.startService(intent) }
+        }
+
+        /** 从列表里彻底移除一个房间（只会对没在监听的房间调用；在监听的要先停） */
+        fun removeRoom(ctx: Context, rid: String) {
+            if (rid.isBlank()) return
+            Prefs.removeWatchingRid(rid)
+            SessionHub.remove(rid)
+            if (Prefs.webRid == rid) Prefs.webRid = ""
+            AppState.log("已移除房间 $rid")
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_DROP_ROOM)
+                .putExtra(EXTRA_RID, rid)
+            quietly { ctx.startService(intent) }
+        }
     }
 
     override val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -237,12 +279,20 @@ class MonitorService : Service(), SessionHost {
     }
 
     override fun onSessionFinished(rid: String) {
-        // 会话自己收工（循环监听关着，本场播完）：等它这一段封完片再收服务
+        // 会话自己收工（循环监听关着，本场播完）：等它这一段封完片再收
+        Prefs.removeWatchingRid(rid)
         scope.launch {
             waitSeals()
             sessions.remove(rid)?.dispose()
             if (sessions.isEmpty()) finishService() else updateNotification()
         }
+    }
+
+    /** 同时录制路数还有没有名额：已经在录的房间再点一次不算新增 */
+    override fun canStartRecord(rid: String): Boolean {
+        val rec = SessionHub.rooms.value.count { it.recording && it.rid != rid }
+        val wanted = SessionHub.rooms.value.count { it.recordWanted && !it.recording && it.rid != rid }
+        return rec + wanted < Prefs.maxRec
     }
 
     override fun seal(flv: File) {
@@ -381,7 +431,15 @@ class MonitorService : Service(), SessionHost {
         val rid = intent?.getStringExtra(EXTRA_RID)?.trim()?.ifBlank { null }
             ?: Prefs.webRid.ifBlank { SessionHub.focusRid.value }
 
-        when (intent?.action) {
+        // 系统把服务重新拉起来时没有 intent（START_STICKY）：按上次的监听列表逐个还原，
+        // 这是多房间能扛住「后台被杀」的关键，不能只恢复 Prefs.webRid 一个
+        if (intent == null) {
+            restoreWatching()
+            ensureTicker()
+            return START_STICKY
+        }
+
+        when (intent.action) {
             ACTION_STOP -> {
                 if (sessions.size <= 1) stopAll() else stopRoom(rid)
             }
@@ -398,6 +456,23 @@ class MonitorService : Service(), SessionHost {
                 }
             }
             ACTION_START_RECORD -> startRoom(rid, true)
+            ACTION_ROOM_SETTINGS -> {
+                sessions[rid]?.applyRoomSettings(
+                    pollSec = intent.getIntExtra(EXTRA_POLL, Prefs.pollSecOf(rid)),
+                    loop = intent.getBooleanExtra(EXTRA_LOOP, Prefs.loopOf(rid)),
+                    autoRec = intent.getBooleanExtra(EXTRA_AUTO, Prefs.autoRecordOf(rid))
+                )
+                // 只是改设置：没有会话就没什么可做的，别顺手把服务拉起来挂着
+                if (sessions.isEmpty()) finishService()
+            }
+            ACTION_DROP_ROOM -> {
+                sessions.remove(rid)?.let {
+                    it.requestStop()
+                    it.dispose()
+                }
+                SessionHub.remove(rid)
+                if (sessions.isEmpty()) finishService() else updateNotification()
+            }
             ACTION_START, null -> startRoom(rid, false)
             else -> startRoom(rid, false)
         }
@@ -405,7 +480,19 @@ class MonitorService : Service(), SessionHost {
         return START_STICKY
     }
 
-    /** 起一个房间的会话；已经有别的房间在跑（单房间上限）就先把它停干净 */
+    /** 服务被系统重拉：把上次还在监听的房间按列表恢复（不含「是否在录制」——录制需用户在场） */
+    private fun restoreWatching() {
+        val rids = Prefs.watchingRids().take(maxRooms)
+        if (rids.isEmpty()) {
+            AppState.log("服务被重新启动，但没有需要恢复的监听")
+            finishService()
+            return
+        }
+        AppState.log("服务被重新启动，恢复 ${rids.size} 个房间的监听")
+        rids.forEach { startRoom(it, false) }
+    }
+
+    /** 起一个房间的会话；已有会话就直接唤醒，房间数到上限只提示不再动别的房间 */
     private fun startRoom(rid: String, withRecord: Boolean) {
         if (rid.isBlank()) {
             AppState.log("房间号为空，无法监听")
@@ -419,17 +506,11 @@ class MonitorService : Service(), SessionHost {
             updateNotification()
             return
         }
-        // 上限以外的房间：先停掉最旧的（P1 上限 1，等于原来的"替换直播间"）
-        while (sessions.size >= MAX_ROOMS) {
-            val oldest = sessions.keys.firstOrNull() ?: break
-            AppState.log("房间数已达上限 $MAX_ROOMS，先停掉 $oldest")
-            sessions.remove(oldest)?.let {
-                it.requestStop()
-                scope.launch {
-                    withTimeoutOrNull(30_000) { while (it.isRunning()) delay(200) }
-                    it.dispose()
-                }
-            }
+        // 到上限就拒绝：多房间之后「新增」是真新增，不能像单房间那样悄悄替掉别人正在录的房间
+        if (sessions.size >= maxRooms) {
+            AppState.notifyUser("最多同时监听 $maxRooms 个直播间，先停一个再加")
+            if (sessions.isEmpty()) finishService()
+            return
         }
         stopping = false
         acquireLocks()
@@ -440,6 +521,7 @@ class MonitorService : Service(), SessionHost {
         )
         val session = RoomSession(rid, this)
         sessions[rid] = session
+        Prefs.addWatchingRid(rid)
         SessionHub.setFocus(rid)
         SessionHub.patch(rid) { st.copy(status = "启动中") }
         sealLeftovers()
@@ -450,6 +532,7 @@ class MonitorService : Service(), SessionHost {
     /** 停掉一个房间（还有别的房间在跑时） */
     private fun stopRoom(rid: String) {
         val s = sessions.remove(rid) ?: return
+        Prefs.removeWatchingRid(rid)
         s.requestStop()
         AppState.log("正在停止 $rid：等待当前分段封片")
         scope.launch {
@@ -480,6 +563,7 @@ class MonitorService : Service(), SessionHost {
             waitSeals()
             sessions.values.forEach { it.dispose() }
             sessions.clear()
+            Prefs.setWatchingRids(emptyList())
             finishService()
         }
     }
@@ -855,10 +939,21 @@ class MonitorService : Service(), SessionHost {
                 "星曦向荣直播监听 · $short"
             }
         }
+        // 收起态一行要能看清"有没有在录、录了多久、多大"：
+        // 多房间且有录制时给「N 个直播间 · x 路录制 · 时长 · 已写大小」，没有录制才列房间名
+        val brief = if (active.size > 1) {
+            val recs = active.filter { it.recording }
+            if (recs.isEmpty()) {
+                active.joinToString(" ｜ ") { it.nick.ifBlank { it.rid } }
+            } else {
+                "${active.size} 个直播间 · ${recs.size} 路录制 · " +
+                    "${durText(recs.maxOf { it.recMs })} · 已写 ${sizeText(recs.sumOf { it.bytes })}"
+            }
+        } else text
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
-            .setContentText(if (active.size > 1) active.joinToString(" ｜ ") { it.nick.ifBlank { it.rid } } else text)
+            .setContentText(brief)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

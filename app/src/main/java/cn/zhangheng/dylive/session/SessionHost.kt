@@ -36,4 +36,10 @@ interface SessionHost {
 
     /** 健康告警通知（警告 / 严重） */
     fun notifyHealth(level: HealthLevel, title: String, detail: String)
+
+    /**
+     * 还能不能再起一路录制：同时录制路数有上限（设置页隐藏区），
+     * [rid] 已经在录时不算占新名额，方便会话在同一房间上判断。
+     */
+    fun canStartRecord(rid: String): Boolean
 }

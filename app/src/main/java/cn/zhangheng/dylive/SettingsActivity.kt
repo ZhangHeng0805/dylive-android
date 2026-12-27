@@ -104,6 +104,10 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var healthRestartOn by remember { mutableStateOf(Prefs.healthAutoRestart) }
     var healthNotifyOn by remember { mutableStateOf(Prefs.healthNotify) }
     var pollEdit by remember { mutableStateOf(false) }
+    // 隐藏区的两项上限：房间数 / 同时录制路数
+    var maxRooms by remember { mutableIntStateOf(Prefs.maxRooms) }
+    var maxRec by remember { mutableIntStateOf(Prefs.maxRec) }
+    var limitEdit by remember { mutableStateOf<String?>(null) }
     var segEdit by remember { mutableStateOf<String?>(null) }
     // 权限类状态（存储 / 电池 / 通知）从系统里回读，进设置页和点过按钮后都刷一次
     var tick by remember { mutableIntStateOf(0) }
@@ -179,16 +183,36 @@ private fun SettingsScreen(onExit: () -> Unit) {
         ) {
             item { Spacer(Modifier.height(10.dp)) }
 
-            // ---------------- 监听刷新 ----------------
-            item { SectionTitle("监听刷新") }
+            // ---------------- 新房间的默认设置 ----------------
+            // 多房间之后这三项都是「每个房间一份」，在这里改只是给"以后新增的房间"定默认值，
+            // 已经在列表里的房间请到首页卡片右上角 ⚙ 单独设。
+            item { SectionTitle("新房间默认设置") }
             item {
                 PanelCard {
                     Column(Modifier.fillMaxWidth()) {
                         InfoRow("刷新频率", "每 $pollSec 秒", null) { pollEdit = true }
                         RowDivider()
+                        SwitchRow(
+                            "循环监听",
+                            "本场下播后继续守着，主播再开播接着监听/录制；关掉则这一场播完就自动停止监听",
+                            loopOn
+                        ) {
+                            loopOn = it
+                            Prefs.loopListen = it
+                        }
+                        RowDivider()
+                        SwitchRow(
+                            "开播自动录制",
+                            "监听中一检测到开播就自动开始录，不用再点「开始录制」；手动停止录制后本场不再自动录，下播或换台后恢复",
+                            autoRec
+                        ) {
+                            autoRec = it
+                            Prefs.autoRecord = it
+                        }
+                        RowDivider()
                         Text(
-                            "没开播时每隔这么久问一次抖音「开播了吗」，开播后按同样节奏刷新在线人数、点赞数等数据。" +
-                                "默认 60 秒、最短 30 秒；间隔越短越及时，但太频繁容易触发风控。改完下一轮等待就用新值，正在进行的监听不用重启。",
+                            "以上只是新加房间的初始值。每个房间的刷新频率、循环监听、开播自动录制可以各自不同：" +
+                                "在首页房间卡片右上角点 ⚙ 单独改，改完立刻按新节奏跑，不影响别的房间。",
                             fontSize = 9.sp,
                             color = Panel.Muted,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -279,32 +303,6 @@ private fun SettingsScreen(onExit: () -> Unit) {
                                 openAppNotificationSettings(ctx)
                                 tick++
                             }
-                        }
-                    }
-                }
-            }
-
-            // ---------------- 监听与录制 ----------------
-            item { SectionTitle("监听与录制") }
-            item {
-                PanelCard {
-                    Column(Modifier.fillMaxWidth()) {
-                        SwitchRow(
-                            "循环监听",
-                            "本场下播后继续守着，主播再开播接着监听/录制；关掉则这一场播完就自动停止监听",
-                            loopOn
-                        ) {
-                            loopOn = it
-                            Prefs.loopListen = it
-                        }
-                        RowDivider()
-                        SwitchRow(
-                            "开播自动录制",
-                            "监听中一检测到开播就自动开始录，不用再点「开始录制」；手动停止录制后本场不再自动录，下播或换台后恢复",
-                            autoRec
-                        ) {
-                            autoRec = it
-                            Prefs.autoRecord = it
                         }
                     }
                 }
@@ -450,6 +448,30 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 }
             }
 
+            // ---------------- 多房间上限（同样藏在隐藏区里） ----------------
+            if (statShown) {
+                item { SectionTitle("多房间上限") }
+                item {
+                    PanelCard {
+                        Column(Modifier.fillMaxWidth()) {
+                            InfoRow("监听房间上限", "$maxRooms 个", null) { limitEdit = "rooms" }
+                            RowDivider()
+                            InfoRow("同时录制上限", "$maxRec 路", null) { limitEdit = "rec" }
+                            RowDivider()
+                            Text(
+                                "监听房间上限是能同时在列表里跑的房间数（1–${Prefs.MAX_ROOMS_CAP}，默认 ${Prefs.MAX_ROOMS_DEFAULT}）；" +
+                                    "达到上限后点「新增监听」会提示先停一个，不会再悄悄替掉正在录的房间。" +
+                                    "同时录制上限是其中最多几路真的在写文件（默认 ${Prefs.MAX_REC_DEFAULT}），" +
+                                    "超出的房间照常监听、只是不录，给 CPU 和磁盘留余量。",
+                                fontSize = 9.sp,
+                                color = Panel.Muted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // ---------------- 使用统计（默认隐藏，连点 5 次版本号才显示） ----------------
             if (statShown) {
                 item { SectionTitle("使用统计") }
@@ -548,6 +570,34 @@ private fun SettingsScreen(onExit: () -> Unit) {
                 pollSec = v
                 Prefs.pollSec = v
                 pollEdit = false
+            }
+        )
+    }
+
+    // 多房间上限：房间数 1–5，同时录制路数 1–房间上限（录制不能比房间多）
+    limitEdit?.let { mode ->
+        val isRooms = mode == "rooms"
+        NumberDialog(
+            title = if (isRooms) "监听房间上限" else "同时录制上限",
+            unit = if (isRooms) "个" else "路",
+            init = if (isRooms) maxRooms else maxRec,
+            min = 1,
+            max = if (isRooms) Prefs.MAX_ROOMS_CAP else maxRooms,
+            onDismiss = { limitEdit = null },
+            onConfirm = { v ->
+                if (isRooms) {
+                    maxRooms = v
+                    Prefs.maxRooms = v
+                    // 房间上限调小后可能比录制路数还小，顺手把录制上限压回来
+                    if (maxRec > v) {
+                        maxRec = v
+                        Prefs.maxRec = v
+                    }
+                } else {
+                    maxRec = v
+                    Prefs.maxRec = v
+                }
+                limitEdit = null
             }
         )
     }

@@ -54,7 +54,13 @@ data class RoomState(
     val coverPath: String? = null,
     val coverUrl: String = "",
     /** 本房间的健康检查快照；没在监听时为 null */
-    val health: HealthMonitor.Snapshot? = null
+    val health: HealthMonitor.Snapshot? = null,
+    /** 本房间的监听频率（秒）：每个房间可单独设，默认取全局 60 */
+    val pollSec: Int = Prefs.DEFAULT_POLL_SEC,
+    /** 本房间的下播后是否继续守下一场 */
+    val loop: Boolean = true,
+    /** 本房间开播是否自动开始录制 */
+    val autoRec: Boolean = false
 )
 
 /**
@@ -105,7 +111,10 @@ object SessionHub {
     /** 拿一个房间的状态，没有就按缓存里的昵称/头像建一条（未监听态） */
     fun ensure(rid: String, nick: String = "", avatar: Bitmap? = null): RoomState {
         byRid(rid)?.let { return it }
-        val s = RoomState(rid = rid, nick = nick, avatar = avatar, status = "未开启监听")
+        val s = RoomState(
+            rid = rid, nick = nick, avatar = avatar, status = "未开启监听",
+            pollSec = Prefs.pollSecOf(rid), loop = Prefs.loopOf(rid), autoRec = Prefs.autoRecordOf(rid)
+        )
         upsert(s)
         if (_focusRid.value.isBlank()) _focusRid.value = rid
         return s

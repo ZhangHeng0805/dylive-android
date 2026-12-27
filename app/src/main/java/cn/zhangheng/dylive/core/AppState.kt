@@ -34,6 +34,25 @@ object AppState {
     val logs = MutableStateFlow<List<String>>(emptyList())
 
     /**
+     * 一次性提示（房间数到上限、录制路数到上限这类），界面收下后弹 Toast 并清掉。
+     * 带自增 id：同一句话连续触发两次也要能弹两次，不能靠文本去重。
+     */
+    data class Notice(val id: Long, val text: String)
+
+    private val noticeSeq = java.util.concurrent.atomic.AtomicLong(0)
+    val notice = MutableStateFlow<Notice?>(null)
+
+    fun notifyUser(text: String) {
+        if (text.isBlank()) return
+        notice.value = Notice(noticeSeq.incrementAndGet(), text)
+        log(text)
+    }
+
+    fun consumeNotice(id: Long) {
+        if (notice.value?.id == id) notice.value = null
+    }
+
+    /**
      * 最近监听记录（对话框里点一条切台）。
      * 写盘统一走 Prefs.pushRecent / clearRecent，写完调 [syncRecents] 回写这里。
      */

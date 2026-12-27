@@ -47,7 +47,9 @@ class HealthMonitor(
     /** 判定「录制停滞」时调会话去断开重开 */
     private val onRestartRecording: () -> Unit,
     /** 警告/严重时发一条无声通知 */
-    private val notifyAlert: (HealthLevel, String, String) -> Unit
+    private val notifyAlert: (HealthLevel, String, String) -> Unit,
+    /** 本房间的监听频率（秒）：每个房间可单独设，用「刷新停滞」的判定阈值随它走 */
+    private val pollSec: () -> Int = { Prefs.pollSec }
 ) {
 
     /** 体检要用到的几个房间状态，其余（磁盘、设置项）现读 */
@@ -332,7 +334,7 @@ class HealthMonitor(
         if (refreshAttempts <= 0) return
         val limit = Prefs.HEALTH_REFRESH_FAILURE_LIMIT
         // 至少留出 3 个刷新周期的余量，避免刷新间隔本身较长时把正常节奏误判成超时
-        val stallMs = maxOf(Prefs.HEALTH_REFRESH_STALL_SEC, Prefs.pollSec.toLong() * 3) * 1000L
+        val stallMs = maxOf(Prefs.HEALTH_REFRESH_STALL_SEC, pollSec().toLong() * 3) * 1000L
         val neverOk = refreshLastOkAt <= 0L
         val stalled = if (neverOk) now - refreshFirstAt > stallMs
         else now - refreshLastOkAt > stallMs
@@ -433,7 +435,7 @@ class HealthMonitor(
         // ---------- 监听刷新 ----------
         val neverOk = refreshLastOkAt <= 0L
         // 至少留 3 个刷新周期余量，和 checkRefresh 的判定保持一致
-        val stallMs = maxOf(Prefs.HEALTH_REFRESH_STALL_SEC, Prefs.pollSec.toLong() * 3) * 1000L
+        val stallMs = maxOf(Prefs.HEALTH_REFRESH_STALL_SEC, pollSec().toLong() * 3) * 1000L
         val stalled = when {
             refreshAttempts <= 0 -> false
             neverOk -> now - refreshFirstAt > stallMs

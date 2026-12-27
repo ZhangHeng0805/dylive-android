@@ -137,7 +137,8 @@ class RoomSession(
         input = ::healthInput,
         log = ::log,
         onRestartRecording = ::restartRecordingByHealth,
-        notifyAlert = host::notifyHealth
+        notifyAlert = host::notifyHealth,
+        pollSec = { state().pollSec }
     )
 
     // ---------------------------------------------------------------- 状态读写
@@ -145,6 +146,25 @@ class RoomSession(
     fun state(): RoomState = SessionHub.byRid(rid) ?: RoomState(rid)
 
     private fun patch(block: (RoomState) -> RoomState) = SessionHub.patch(rid, block)
+
+    /** 本房间的探测间隔：每个房间可以不一样，改设置后下一轮立即生效 */
+    private fun pollDelayMs(): Long = state().pollSec.coerceAtLeast(Prefs.POLL_MIN) * 1000L
+
+    /** 房间级设置的写入口：改完同时落到 Prefs 和 RoomState，界面立刻反映 */
+    fun applyRoomSettings(pollSec: Int? = null, loop: Boolean? = null, autoRec: Boolean? = null) {
+        pollSec?.let { Prefs.setPollSecOf(rid, it) }
+        loop?.let { Prefs.setLoopOf(rid, it) }
+        autoRec?.let { Prefs.setAutoRecordOf(rid, it) }
+        patch {
+            it.copy(
+                pollSec = pollSec ?: it.pollSec,
+                loop = loop ?: it.loop,
+                autoRec = autoRec ?: it.autoRec
+            )
+        }
+        // 改频率/自动录制后，正在等的那一轮尽早按新设置跑
+        wakeMark.incrementAndGet()
+    }
 
     private fun healthInput() = state().let {
         HealthMonitor.HealthInput(it.living, it.recordWanted, it.recording, it.bytes, it.nick)
@@ -173,6 +193,16 @@ class RoomSession(
     }
 
     fun setRecordWanted(v: Boolean) {
+        // 开录前先问宿主「还能不能再起一路」：多房间并行时同时录制路数有上限
+        if (v && !recordWanted && !host.canStartRecord(rid)) {
+            // 只在第一次被挡时提示，不然自动录制每轮都试一次、Toast 会一直冒
+            val firstBlock = !autoRecBlocked
+            autoRecBlocked = true
+            log("同时录制已达上限 ${Prefs.maxRec} 路，本房间只监听不录制（可在设置里调整）")
+            if (firstBlock) AppState.notifyUser("同时录制已达 ${Prefs.maxRec} 路上限，本房间只监听不录制")
+            host.onStateChanged()
+            return
+        }
         recordWanted = v
         patch { it.copy(recordWanted = v) }
         host.onStateChanged()
@@ -340,7 +370,7 @@ class RoomSession(
 
     private suspend fun monitorLoop() {
         patch { it.copy(monitoring = true, aRouteFailed = false) }
-        log("开始监听 $rid，探测间隔 ${Prefs.pollSec}s")
+        log("开始监听 $rid，探测间隔 ${state().pollSec}s")
         Prefs.webRid = rid
         Prefs.pushRecent(rid)
         log(
@@ -414,9 +444,9 @@ class RoomSession(
                 }
                 wasLiving = true
 
-                // 开播自动录制：开着开关、当前没在录、本场也没被手动停过，就跟着开播自动开录
-                if (!recordWanted && Prefs.autoRecord && !autoRecBlocked) {
-                    log("检测到开播，按设置自动开始录制")
+                // 开播自动录制：开着本房间的开关、当前没在录、本场也没被手动停过，就跟着开播自动开录
+                if (!recordWanted && state().autoRec && !autoRecBlocked) {
+                    log("检测到开播，按本房间设置自动开始录制")
                     autoRecBlocked = false
                     setRecordWanted(true)
                 }
@@ -429,7 +459,7 @@ class RoomSession(
                 } else {
                     patch { it.copy(status = "直播中（未录制）") }
                     host.onStateChanged()
-                    sleepOrWait(Prefs.pollDelay())
+                    sleepOrWait(pollDelayMs())
                 }
             } else {
                 failCount++
@@ -443,8 +473,8 @@ class RoomSession(
                     clearSessionInfo()
                     host.onEvent(false, rid)
                     // 没开「循环监听」：这一场播完就收工，不再干等下一场
-                    if (!Prefs.loopListen) {
-                        log("本场已结束，「循环监听」关闭，停止监听")
+                    if (!state().loop) {
+                        log("本场已结束，本房间「循环监听」关闭，停止监听")
                         running = false
                         health.stop()
                         host.onSessionFinished(rid)
@@ -464,7 +494,7 @@ class RoomSession(
                 if (failCount == 1 || failCount % 10 == 0) log("未开播：$why")
                 // 通知内容只跟状态走，不把失败原因塞进去（不然和定时刷新互相打架）
                 host.onStateChanged()
-                sleepOrWait(Prefs.pollDelay())
+                sleepOrWait(pollDelayMs())
             }
         }
         patch { it.copy(monitoring = false, aRouteFailed = false) }
@@ -534,10 +564,10 @@ class RoomSession(
          * 用户自己改了录制画质档位则立即切，不走复验。
          */
         suspend fun watchQuality(curQ: String) {
-            log("画质检测已开启：每 ${Prefs.pollSec} 秒校验一次，当前录【${Quality.zh(curQ)}】")
+            log("画质检测已开启：每 ${state().pollSec} 秒校验一次，当前录【${Quality.zh(curQ)}】")
             var miss = 0
             while (running && recordWanted && switchTarget == null) {
-                delay(Prefs.pollDelay())
+                delay(pollDelayMs())
                 if (!running || !recordWanted || switchTarget != null) return
                 val rr = DouyinResolver.resolve(rid)
                 // 录制期间主循环是不刷新的（都在这条协程里），这一路的探测同样算「监听刷新」
@@ -580,7 +610,7 @@ class RoomSession(
                     pendCount = 0
                     log(
                         "录制画质候选变更为【${Quality.zh(expected.quality)}】，" +
-                            "每 ${Prefs.pollSec} 秒校验一次，需连续 $QUALITY_CONFIRM 次一致"
+                            "每 ${state().pollSec} 秒校验一次，需连续 $QUALITY_CONFIRM 次一致"
                     )
                     continue
                 }
