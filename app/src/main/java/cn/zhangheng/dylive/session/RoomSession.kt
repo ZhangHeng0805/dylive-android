@@ -460,7 +460,8 @@ class RoomSession(
         }
 
         var failCount = 0
-        var liveLogged = false
+        // 开播提醒只看 wasLiving 的跳变（未播 → 在播），不再单独记 liveLogged：
+        // 录制结束/被手动停止后下一轮探测到仍在播，wasLiving 还是 true，就不会重复发开播提醒
 
         while (running) {
             // 兜底页抓到的地址：只有在要录制时才用
@@ -526,14 +527,13 @@ class RoomSession(
                         )
                     )
                 }
-                if (!liveLogged) {
+                if (!wasLiving) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的
                     patch { it.copy(startAt = System.currentTimeMillis()) }
                     log(
                         "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ " +
                             "在线人数：${r.userCount}，点赞数：${r.likeCount}，总观看人数：${r.totalUser}"
                     )
-                    liveLogged = true
                     host.onEvent(true, rid)
                 }
                 wasLiving = true
@@ -558,7 +558,6 @@ class RoomSession(
                     recordSession(r, null)
                     patch { it.copy(living = false, quality = "-", status = if (running) "等待开播" else "已停止") }
                     log(if (recordWanted) "本场结束，继续监听" else "录制已停止，继续监听")
-                    liveLogged = false
                 } else {
                     patch { it.copy(status = "直播中（未录制）") }
                     host.onStateChanged()
@@ -566,7 +565,6 @@ class RoomSession(
                 }
             } else {
                 failCount++
-                liveLogged = false
                 patch { it.copy(living = false, status = "等待开播") }
                 // 上一轮还在播、这一轮明确未开播 = 主播下播，发一次下播提醒。
                 // 网络/风控失败（retryable）不算下播，否则断网一次就误报
