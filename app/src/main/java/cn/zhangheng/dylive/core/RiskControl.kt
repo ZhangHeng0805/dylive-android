@@ -330,6 +330,10 @@ object RiskControl {
     /** 统一出口：告警失败绝不能影响采集主流程 */
     private fun alert(title: String, detail: String) {
         val fn = notify ?: return
-        runCatching { fn(title, detail) }
+        try {
+            fn(title, detail)
+        } catch (e: Exception) {
+            AppState.log("风控告警没发出去：${e.javaClass.simpleName}: ${e.message}")
+        }
     }
 }
