@@ -1,6 +1,7 @@
 package cn.zhangheng.dylive.resolve
 
 import cn.zhangheng.dylive.core.Http
+import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.quietly
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,8 +35,9 @@ data class ResolveResult(
  *
  * 思路与桌面端一致：先拿 web 端 cookie（ttwid），再请求 room/web/enter 接口，
  * 从 stream_url.flv_pull_url 里按档位挑最高画质。
- * 若被风控拦截，会返回带 HTTP 码 / status_code 的 error，UI 上直接可见，
- * 此时改用 WebFallbackActivity（B 路）抓地址。
+ * 若被风控拦截，判定点在这里就地记账（[RiskControl.record]），由会话侧决定跳过/退避；
+ * 同时返回带 HTTP 码 / status_code 的 error，UI 上直接可见，
+ * 此时可改用 WebFallbackActivity（B 路）抓地址（B 路是真实浏览器，能人工过验证码）。
  */
 object DouyinResolver {
 
@@ -75,8 +77,30 @@ object DouyinResolver {
             Http.client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 result = if (resp.isSuccessful) {
-                    parse(body)
+                    // 2xx 也可能是验证码页（200 + HTML），先看正文像不像；正常 JSON 不做关键词扫描
+                    if (!looksJson(body) && looksCaptcha(body)) {
+                        noteRisk(webRid, RiskControl.Kind.CAPTCHA, "HTTP 200 但正文像验证码页（长度 ${body.length}）")
+                        ResolveResult(
+                            living = false,
+                            error = "被平台风控（验证码页），可试「兜底取流」人工过验证",
+                            retryable = true
+                        )
+                    } else {
+                        parse(webRid, body)
+                    }
                 } else {
+                    // 429 / 403 是平台明确拒绝，计入风控；其余（5xx、404）按普通失败重试
+                    when (resp.code) {
+                        403, 418, 429 -> noteRisk(
+                            webRid, RiskControl.Kind.HTTP_BLOCKED, "HTTP ${resp.code}：${body.take(120)}"
+                        )
+
+                        else -> if (looksCaptcha(body)) {
+                            noteRisk(
+                                webRid, RiskControl.Kind.CAPTCHA, "HTTP ${resp.code} 返回验证码页"
+                            )
+                        }
+                    }
                     ResolveResult(
                         living = false,
                         error = "HTTP ${resp.code}：${body.take(150)}",
@@ -85,6 +109,7 @@ object DouyinResolver {
                 }
             }
         } catch (e: Exception) {
+            // 网络层异常（超时、DNS、连接被重置）不是风控，不记账
             result = ResolveResult(
                 living = false,
                 error = "${e.javaClass.simpleName}: ${e.message}",
@@ -107,17 +132,42 @@ object DouyinResolver {
         }
     }
 
-    private fun parse(body: String): ResolveResult {
+    private fun parse(webRid: String, body: String): ResolveResult {
         val root = runCatching { JSONObject(body) }.getOrNull()
-            ?: return ResolveResult(false, error = "非 JSON 响应：${body.take(120)}")
+            ?: run {
+                // 接口返回 200 但正文不是 JSON：验证码页 / 被截断的空壳 / 风控文案，三种都算命中
+                val kind = when {
+                    looksCaptcha(body) -> RiskControl.Kind.CAPTCHA
+                    looksRiskText(body) -> RiskControl.Kind.RISK_TEXT
+                    else -> RiskControl.Kind.EMPTY_BODY
+                }
+                noteRisk(webRid, kind, "非 JSON 响应，长度 ${body.length}：${body.take(120)}")
+                return ResolveResult(
+                    false,
+                    error = if (kind == RiskControl.Kind.CAPTCHA) {
+                        "被平台风控（验证码页），可试「兜底取流」人工过验证"
+                    } else {
+                        "非 JSON 响应：${body.take(120)}"
+                    },
+                    retryable = true
+                )
+            }
 
         val statusCode = root.optInt("status_code", -1)
         val data = root.optJSONObject("data")
-            ?: return ResolveResult(
-                false,
-                error = "status_code=$statusCode，无 data（多半被风控/签名拦截）",
-                retryable = true
-            )
+            ?: run {
+                val kind = if (looksCaptcha(body) || looksRiskText(body)) {
+                    RiskControl.Kind.RISK_TEXT
+                } else {
+                    RiskControl.Kind.EMPTY_BODY
+                }
+                noteRisk(webRid, kind, "status_code=$statusCode，无 data")
+                return ResolveResult(
+                    false,
+                    error = "status_code=$statusCode，无 data（多半被风控/签名拦截）",
+                    retryable = true
+                )
+            }
 
         val arr = data.optJSONArray("data")
         if (arr == null || arr.length() == 0) {
@@ -203,6 +253,34 @@ object DouyinResolver {
     }
 
     private fun rank(q: String): Int = qualityOrder.indexOf(q).let { if (it < 0) 90 else it }
+
+    // ---------------------------------------------------------------- 风控判定
+
+    /** 正文是不是 JSON（以 { 或 [ 开头）；是的话不扫关键词，避免把正常字段里的 verify 误判成验证码 */
+    private fun looksJson(body: String): Boolean {
+        val t = body.trimStart()
+        return t.startsWith("{") || t.startsWith("[")
+    }
+
+    /** 与 PC 端 DouYinBrowserUtil 的判定一致：title / 源码里出现验证码字样就是人机验证页 */
+    private fun looksCaptcha(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return t.contains("验证码") || t.contains("captcha") || t.contains("verify")
+    }
+
+    /** 平台的风控/限流话术 */
+    private fun looksRiskText(text: String): Boolean {
+        if (text.isBlank()) return false
+        val t = text.lowercase()
+        return t.contains("风控") || t.contains("访问频繁") || t.contains("请求频繁") ||
+            t.contains("稍后再试") || t.contains("forbidden") || t.contains("blocked")
+    }
+
+    /** 记一次风控命中（日志由 RiskControl 统一写） */
+    private fun noteRisk(webRid: String, kind: RiskControl.Kind, detail: String) {
+        RiskControl.record(webRid, kind, detail)
+    }
 
     /** 头像在 avatar_thumb.url_list[0]，owner / user 两处结构一致 */
     private fun avatarOf(o: JSONObject?): String? = o

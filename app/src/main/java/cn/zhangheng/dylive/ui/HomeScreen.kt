@@ -316,6 +316,9 @@ fun HomeScreen() {
                     pollSec = st.pollSec,
                     autoRec = st.autoRec,
                     recWait = st.recWait,
+                    riskPaused = st.riskPaused,
+                    riskRemainSec = st.riskRemainSec,
+                    riskReason = st.riskReason,
                     onStartMonitor = start@{
                         if (roomLimitBlocked()) return@start
                         rid = st.rid
@@ -957,6 +960,41 @@ private fun HealthStrip(
 }
 
 /**
+ * 卡片上的风控暂停条：平台连续拦截、这个房间暂时不刷新时显示。
+ * 和健康条同一种形制（点不开，只是说明），文案讲清「多久、为什么、不影响什么」——
+ * 用户最容易误解的就是「没反应是不是挂了」，其实录制中的流根本没断。
+ */
+@Composable
+private fun RiskStrip(remainSec: Long, reason: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Panel.SoftWarn)
+            .border(1.dp, Panel.Line, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("●", fontSize = 7.sp, color = Panel.Warn)
+        Spacer(Modifier.width(5.dp))
+        Text("风控", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Panel.Text)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            buildString {
+                append("暂停刷新 ${durationText(remainSec * 1000L)}")
+                if (reason.isNotBlank()) append("（$reason）")
+                append("，录制中的流不受影响")
+            },
+            fontSize = 9.sp,
+            color = Panel.Warn,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/**
  * 健康总览弹窗：一个弹窗装下所有房间。
  * 上面是全体结论 + 分档计数 + 最近的体检时间，下面是每个房间一行，
  * 点那一行才展开该房间的检查明细（口径与 PC 端「健康总览 / 房间健康」一致，多房间合成一屏）。
@@ -1394,6 +1432,10 @@ private fun RoomCard(
     autoRec: Boolean,
     /** 想录但卡在同时录制路数上限上，正在排队等空位 */
     recWait: Boolean = false,
+    /** 平台风控暂停：这个房间暂时不刷新 */
+    riskPaused: Boolean = false,
+    riskRemainSec: Long = 0L,
+    riskReason: String = "",
     onStartMonitor: () -> Unit,
     onStopMonitor: () -> Unit,
     onToggleRecord: () -> Unit,
@@ -1486,6 +1528,7 @@ private fun RoomCard(
                         Spacer(Modifier.width(6.dp))
                         when {
                             recording -> Tag("● 录制中", Panel.Danger, Panel.SoftDanger, 9)
+                            riskPaused -> Tag("● 风控暂停", Panel.Warn, Panel.SoftWarn, 9)
                             recordWanted -> Tag("● 待录制", Panel.Warn, Panel.SoftWarn, 9)
                             living -> Tag("● 直播中", Panel.Ok, Panel.SoftOk, 9)
                             monitoring -> Tag("● 监听中", Panel.Primary, Panel.SoftPrimary, 9)
@@ -1506,20 +1549,35 @@ private fun RoomCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    // 没开播又没在监听时，「频率」这会儿还轮不到它起作用，整行省掉（设置里能看）
-                    if (!compact || monitoring) {
+                    // 没开播又没在监听时，「频率」这会儿还轮不到它起作用，整行省掉（设置里能看）；
+                    // 风控暂停时这行必须留着——紧凑卡上这是唯一能说清「为什么不动了」的地方
+                    if (!compact || monitoring || riskPaused) {
                         Spacer(Modifier.height(3.dp))
-                        // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
-                        Text(
-                            buildString {
-                                if (lastRefreshAt > 0L) append("更新于 ${refreshTimeText(lastRefreshAt)} · ")
-                                append("频率 ${pollSec}s")
-                                if (autoRec) append(" · 开播自动录")
-                            },
-                            fontSize = 9.sp,
-                            color = Panel.Muted,
-                            maxLines = 1
-                        )
+                        if (riskPaused) {
+                            Text(
+                                buildString {
+                                    append("● 风控暂停 剩 ${durationText(riskRemainSec * 1000L)}")
+                                    if (riskReason.isNotBlank()) append(" · $riskReason")
+                                    append("，暂停期内不请求接口")
+                                },
+                                fontSize = 9.sp,
+                                color = Panel.Warn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            // 与 PC 端卡片头一致：刷新过才写「更新于 时间」，还没刷过就只留频率，不摆一个空破折号
+                            Text(
+                                buildString {
+                                    if (lastRefreshAt > 0L) append("更新于 ${refreshTimeText(lastRefreshAt)} · ")
+                                    append("频率 ${pollSec}s")
+                                    if (autoRec) append(" · 开播自动录")
+                                },
+                                fontSize = 9.sp,
+                                color = Panel.Muted,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.width(6.dp))
@@ -1753,6 +1811,12 @@ private fun RoomCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                // 风控暂停条（只在完整卡上加，紧凑卡那行已经写了）：说清「暂停多久、为什么、影响谁」
+                if (riskPaused) {
+                    Spacer(Modifier.height(8.dp))
+                    RiskStrip(riskRemainSec, riskReason)
                 }
 
                 Spacer(Modifier.height(8.dp))

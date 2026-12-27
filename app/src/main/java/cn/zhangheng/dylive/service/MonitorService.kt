@@ -28,6 +28,7 @@ import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.RoomState
+import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.SessionHub
 import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.health.HealthLevel
@@ -388,6 +389,8 @@ class MonitorService : Service(), SessionHost {
         createChannel()
         watchNetwork()
         purgeAvatarCache()
+        // 风控告警统一走健康检查那条静音通知渠道（同样受「健康提醒」开关控制）
+        RiskControl.notify = { title, detail -> notifyHealth(HealthLevel.WARN, title, detail) }
     }
 
     /** 旧版本把头像落到 cache 里过，现在只在内存显示，历史文件顺手清掉 */
@@ -491,6 +494,8 @@ class MonitorService : Service(), SessionHost {
                     it.dispose()
                 }
                 SessionHub.remove(rid)
+                // 房间被删掉，风控计数也一起忘掉，别让统计表一直涨
+                RiskControl.forget(rid)
                 if (sessions.isEmpty()) finishService() else updateNotification()
             }
             ACTION_START, null -> startRoom(rid, false)
@@ -627,6 +632,8 @@ class MonitorService : Service(), SessionHost {
             it.dispose()
         }
         sessions.clear()
+        // 拿掉告警出口，避免服务销毁后还往已经结束的通知栏塞东西
+        RiskControl.notify = null
         unwatchNetwork()
         releaseLocks()
         scope.cancel()

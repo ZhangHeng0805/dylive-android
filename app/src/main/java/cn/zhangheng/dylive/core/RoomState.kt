@@ -65,7 +65,15 @@ data class RoomState(
      * 想录、但卡在「同时录制路数上限」上：本房间先只监听排队，
      * 别的房间停止录制腾出路数后自动补录（界面据此显示「排队等录制」）
      */
-    val recWait: Boolean = false
+    val recWait: Boolean = false,
+    /** 风控暂停：平台连续拦截，这个房间暂时不刷新（录制中的流不受影响） */
+    val riskPaused: Boolean = false,
+    /** 风控暂停剩余秒数，卡片上倒计时 */
+    val riskRemainSec: Long = 0L,
+    /** 暂停原因：验证码页 / HTTP拦截 / 空内容 / 风控文案 */
+    val riskReason: String = "",
+    /** 本房间累计被风控命中的次数 */
+    val riskHits: Int = 0
 )
 
 /**

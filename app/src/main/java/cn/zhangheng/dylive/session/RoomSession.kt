@@ -12,6 +12,7 @@ import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.RoomCache
 import cn.zhangheng.dylive.core.RoomState
+import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.SessionHub
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.core.pickFlvBy
@@ -133,6 +134,12 @@ class RoomSession(
     /** 本会话自己的即时唤醒（手动刷新 / 刚点开始录制） */
     private val wakeMark = AtomicLong(0)
 
+    /** 风控暂停/降频的日志只打一次，别每秒刷屏 */
+    @Volatile
+    private var riskPausedLogged = false
+    @Volatile
+    private var slowdownLogged = false
+
     private var mainJob: Job? = null
 
     /** 健康快照 → RoomState 的同步协程 */
@@ -157,6 +164,58 @@ class RoomSession(
 
     /** 本房间的探测间隔：每个房间可以不一样，改设置后下一轮立即生效 */
     private fun pollDelayMs(): Long = state().pollSec.coerceAtLeast(Prefs.POLL_MIN) * 1000L
+
+    /** 本轮实际等待：本房间频率 × 平台风控降频倍率（只在这一个平台，全局等价） */
+    private fun effectivePollDelayMs(): Long {
+        val base = pollDelayMs()
+        val factor = RiskControl.slowdownFactor()
+        if (factor <= 1.0) {
+            if (slowdownLogged) {
+                slowdownLogged = false
+                log("平台风控降频已结束，刷新间隔恢复到 ${base / 1000}s")
+            }
+            return base
+        }
+        val slow = (base * factor).toLong()
+        if (!slowdownLogged) {
+            slowdownLogged = true
+            log(
+                "平台风控命中率过高，已降频：刷新间隔 ${base / 1000}s → ${slow / 1000}s，" +
+                    "持续 ${RiskControl.slowdownRemainSec()}s"
+            )
+        }
+        return slow
+    }
+
+    /** 风控暂停：暂停期内每秒刷一次剩余时间，别的什么都不做（录制中的流不受影响） */
+    private suspend fun sleepWhilePaused(gate: RiskControl.Gate) {
+        patch {
+            it.copy(
+                riskPaused = true, riskRemainSec = gate.remainSec, riskReason = gate.reason,
+                riskHits = RiskControl.stateOf(rid).hits
+            )
+        }
+        sleepOrWait(minOf(gate.remainSec * 1000L, 1_000L))
+    }
+
+    /**
+     * 录制断流后、重取地址前先过风控门禁：暂停期内按秒等待，不敲接口也不消耗重连次数。
+     * 返回 false 表示会话已经被停止。
+     */
+    private suspend fun waitRiskGate(): Boolean {
+        var gate = RiskControl.gate(rid)
+        if (!gate.skip) {
+            if (state().riskPaused) patch { it.copy(riskPaused = false, riskRemainSec = 0L) }
+            return running && recordWanted
+        }
+        log("风控暂停中（${gate.reason}），剩余 ${gate.remainSec}s：等暂停结束再重连，不消耗重连次数")
+        while (running && recordWanted && gate.skip) {
+            sleepWhilePaused(gate)
+            gate = RiskControl.gate(rid)
+        }
+        patch { it.copy(riskPaused = false, riskRemainSec = 0L) }
+        return running && recordWanted
+    }
 
     /** 房间级设置的写入口：改完同时落到 Prefs 和 RoomState，界面立刻反映 */
     fun applyRoomSettings(pollSec: Int? = null, loop: Boolean? = null, autoRec: Boolean? = null) {
@@ -414,7 +473,31 @@ class RoomSession(
                 continue
             }
 
+            // 风控门禁：这个房间被连续拦截后暂停刷新，暂停期内一次请求都不发
+            val gate = RiskControl.gate(rid)
+            if (gate.skip) {
+                if (!riskPausedLogged) {
+                    riskPausedLogged = true
+                    log(
+                        "风控暂停：${gate.reason}，${gate.remainSec}s 内不再请求接口" +
+                            "（录制中的流不受影响，暂停结束后自动恢复）"
+                    )
+                    host.onStateChanged()
+                }
+                sleepWhilePaused(gate)
+                continue
+            }
+            if (riskPausedLogged) {
+                riskPausedLogged = false
+                log("风控暂停结束，恢复按 ${pollDelayMs() / 1000}s 探测")
+                patch { it.copy(riskPaused = false, riskRemainSec = 0L) }
+                host.onStateChanged()
+            }
+
+            val roundStart = System.currentTimeMillis()
             val r = DouyinResolver.resolve(rid)
+            // 这一轮结束：命中与否交给 RiskControl 记窗口 + 清连续分
+            RiskControl.finishRound(rid, roundStart)
             // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
             patch { it.copy(lastRefreshAt = System.currentTimeMillis()) }
             if (r.retryable) health.noteRefreshFail(r.error ?: "未知原因") else health.noteRefreshOk()
@@ -479,7 +562,7 @@ class RoomSession(
                 } else {
                     patch { it.copy(status = "直播中（未录制）") }
                     host.onStateChanged()
-                    sleepOrWait(pollDelayMs())
+                    sleepOrWait(effectivePollDelayMs())
                 }
             } else {
                 failCount++
@@ -514,10 +597,10 @@ class RoomSession(
                 if (failCount == 1 || failCount % 10 == 0) log("未开播：$why")
                 // 通知内容只跟状态走，不把失败原因塞进去（不然和定时刷新互相打架）
                 host.onStateChanged()
-                sleepOrWait(pollDelayMs())
+                sleepOrWait(effectivePollDelayMs())
             }
         }
-        patch { it.copy(monitoring = false, aRouteFailed = false) }
+        patch { it.copy(monitoring = false, aRouteFailed = false, riskPaused = false, riskRemainSec = 0L) }
         health.stop()
     }
 
@@ -586,11 +669,25 @@ class RoomSession(
         suspend fun watchQuality(curQ: String) {
             log("画质检测已开启：每 ${state().pollSec} 秒校验一次，当前录【${Quality.zh(curQ)}】")
             var miss = 0
+            var judgePaused = false
             while (running && recordWanted && switchTarget == null) {
-                delay(pollDelayMs())
+                delay(effectivePollDelayMs())
                 if (!running || !recordWanted || switchTarget != null) return
+                // 风控暂停期内不校验画质：这一路同样是往接口发请求，先等暂停结束
+                val gate = RiskControl.gate(rid)
+                if (gate.skip) {
+                    judgePaused = true
+                    sleepWhilePaused(gate)
+                    continue
+                }
+                if (judgePaused) {
+                    judgePaused = false
+                    log("风控暂停结束，恢复录制画质检测")
+                }
+                val roundStart = System.currentTimeMillis()
                 val rr = DouyinResolver.resolve(rid)
                 // 录制期间主循环是不刷新的（都在这条协程里），这一路的探测同样算「监听刷新」
+                RiskControl.finishRound(rid, roundStart)
                 if (rr.retryable) health.noteRefreshFail(rr.error ?: "未知原因")
                 else health.noteRefreshOk()
                 if (!currentCoroutineContext().isActive) return
@@ -692,7 +789,9 @@ class RoomSession(
                 log("健康检查：录制停滞，已断开当前段并重新取地址")
                 sleepOrWait(2_000L)
                 if (!running || !recordWanted) break
+                val hStart = System.currentTimeMillis()
                 val rh = DouyinResolver.resolve(rid)
+                RiskControl.finishRound(rid, hStart)
                 if (rh.living && rh.streams.isNotEmpty()) {
                     val picked = rh.streams.pickFlvBy(Prefs.recQuality) ?: current
                     current = picked
@@ -713,6 +812,8 @@ class RoomSession(
             }
 
             // 断流：必须重新取地址，旧地址的 token 可能已失效
+            // 风控暂停期内先等暂停结束再取地址，这段等待不消耗重连次数
+            if (!waitRiskGate()) break
             fails++
             if (fails > MAX_RETRY) {
                 log("连续重连 $MAX_RETRY 次失败，结束本场")
@@ -731,7 +832,9 @@ class RoomSession(
 
             sleepOrWait(waitMs)
             if (!running || !recordWanted) break
+            val rStart = System.currentTimeMillis()
             val r = DouyinResolver.resolve(rid)
+            RiskControl.finishRound(rid, rStart)
             if (r.living && r.streams.isNotEmpty()) {
                 current = r.streams.pickFlvBy(Prefs.recQuality) ?: r.streams.first()
                 patch { it.copy(quality = Quality.zh(current.quality), aRouteFailed = false) }

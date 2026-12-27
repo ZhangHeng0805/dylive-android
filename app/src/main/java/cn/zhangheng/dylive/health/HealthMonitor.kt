@@ -2,6 +2,7 @@ package cn.zhangheng.dylive.health
 
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.quietly
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -477,7 +478,7 @@ class HealthMonitor(
             reason = if (refreshConsec > 0 || failing) refreshLastError else ""
         )
 
-        val checks = listOf(record, refresh)
+        val checks = listOf(record, riskCheck(), refresh)
         val weight = mapOf("off" to 0, "ok" to 1, "warn" to 2, "error" to 3)
         val level = checks.maxByOrNull { weight[it.level] ?: 0 }?.level ?: "off"
         val warnCount = checks.count { it.level == "warn" }
@@ -496,7 +497,59 @@ class HealthMonitor(
         return Snapshot(level, summary, reason, checks, now, living, recording)
     }
 
-    /** 总开关关掉时的快照：两项都是「未启用」 */
+    /**
+     * 风控：平台连续返回验证码页 / HTTP 拦截 / 空内容时的自动退避状态。
+     * 数据直接读 [RiskControl]（全进程一份），这里只负责展示口径，
+     * 和卡片上的「风控暂停」读的是同一个数，不会出现「界面在暂停、总览说正常」。
+     */
+    private fun riskCheck(): Check {
+        val st = RiskControl.stateOf(rid)
+        val paused = st.paused && st.remainSec > 0
+        val level = when {
+            paused -> "warn"
+            st.hits > 0 -> "warn"
+            refreshAttempts <= 0 -> "off"
+            else -> "ok"
+        }
+        val short = when {
+            paused -> "暂停 ${st.remainSec}s"
+            st.hits > 0 -> "命中 ${st.hits} 次"
+            refreshAttempts <= 0 -> "无数据"
+            else -> "正常"
+        }
+        val tip = when {
+            paused -> "平台连续拦截（${st.reason.ifBlank { "未知" }}），已暂停本房间刷新 ${st.remainSec} 秒：" +
+                "暂停期内不再请求接口，录制中的流不受影响"
+            st.hits > 0 -> "本房间累计被风控命中 ${st.hits} 次，" +
+                "最近一次在 ${timeText(st.lastHitAt)}（${st.reason.ifBlank { "未知" }}）"
+            refreshAttempts <= 0 -> "本场还没有跑过监听刷新"
+            else -> "最近没有被平台风控拦截"
+        }
+        val details = listOf(
+            "当前状态" to if (paused) "暂停中（剩余 ${st.remainSec} 秒）" else "正常",
+            "累计命中" to "${st.hits} 次",
+            "连续权重" to "${st.consecutive} / 3",
+            "累计暂停" to "${st.strikes} 次",
+            "最近命中" to if (st.lastHitAt > 0) timeText(st.lastHitAt) else "-",
+            "平台窗口" to RiskControl.summary()
+        )
+        return Check(
+            id = "risk",
+            name = "风控",
+            icon = "⚠",
+            level = level,
+            short = short,
+            tip = tip,
+            details = details,
+            reason = if (paused) {
+                "平台连续拦截（${st.reason}），暂停刷新 ${st.remainSec} 秒后自动恢复"
+            } else {
+                ""
+            }
+        )
+    }
+
+    /** 总开关关掉时的快照：三项都是「未启用」 */
     private fun disabledAt(now: Long): Snapshot {
         val state = input()
         val off = { id: String, name: String, icon: String ->
@@ -506,7 +559,9 @@ class HealthMonitor(
             level = "off",
             summary = "检查未启用",
             reason = "",
-            checks = listOf(off("record", "录制", "▣"), off("refresh", "刷新", "↻")),
+            checks = listOf(
+                off("record", "录制", "▣"), off("risk", "风控", "⚠"), off("refresh", "刷新", "↻")
+            ),
             checkedAt = now,
             living = state.living,
             recording = state.recording
