@@ -591,11 +591,27 @@ fun HomeScreen() {
                 TextButton(
                     onClick = {
                         val input = draftInput.trim()
+                        // 空输入不禁用按钮，直接提示：禁用态在这台平板上曾出现「填了号但按钮一直是灰的」，
+                        // 用户看不到任何原因，比报错更难受
+                        if (input.isEmpty()) {
+                            parsing = true
+                            parseError = "请先填直播间号，或者粘贴直播间链接、分享口令"
+                            parsing = false
+                            return@TextButton
+                        }
                         scope.launch {
                             parsing = true
                             parseError = ""
-                            val r = RoomInput.parseDetailed(input)
-                            parsing = false
+                            // try/finally 保证解析异常也不会把按钮永久留在「解析中…」
+                            val r = try {
+                                RoomInput.parseDetailed(input)
+                            } catch (t: Throwable) {
+                                RoomInput.Result.Fail(
+                                    "解析失败：${t.message ?: t.javaClass.simpleName}，也可以直接填纯数字房间号"
+                                )
+                            } finally {
+                                parsing = false
+                            }
                             when (r) {
                                 is RoomInput.Result.Fail -> {
                                     parseError = r.msg
@@ -618,7 +634,7 @@ fun HomeScreen() {
                             }
                         }
                     },
-                    enabled = draftInput.isNotBlank() && !parsing
+                    enabled = !parsing
                 ) { Text(if (parsing) "解析中…" else confirmText) }
             },
             dismissButton = {
