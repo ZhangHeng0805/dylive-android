@@ -571,6 +571,13 @@ class RoomSession(
                 if (wasLiving && !r.retryable) {
                     wasLiving = false
                     autoRecBlocked = false
+                    // 上一场真的结束了：连「要录制」的意图一起清掉，卡片回到和「监听中」一致的
+                    // 等待开播态——不留「● 待录制」标签和「停止录制」按钮。
+                    // 下一场开播是否自动录，只看本房间的「开播自动录制」开关。
+                    if (recordWanted || state().recordWanted) {
+                        log("上一场已结束，录制开关一并复位（等待下一场）")
+                        setRecordWanted(false)
+                    }
                     clearSessionInfo()
                     host.onEvent(false, rid)
                     // 没开「循环监听」：这一场播完就收工，不再干等下一场

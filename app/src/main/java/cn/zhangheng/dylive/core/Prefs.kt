@@ -61,7 +61,7 @@ object Prefs {
         set(v) = sp.edit().putInt("seg_mb", v.coerceAtLeast(SEG_MB_FLOOR)).apply()
 
     const val DEFAULT_SEG_MIN = 60
-    const val DEFAULT_SEG_MB = 500
+    const val DEFAULT_SEG_MB = 900
 
     /** 分段取值下限，上限不设（填多少用多少） */
     const val SEG_MIN_FLOOR = 1
