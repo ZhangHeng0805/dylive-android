@@ -106,6 +106,7 @@ class MonitorService : Service(), SessionHost {
         private const val ACTION_START_RECORD = "cn.zhangheng.dylive.action.START_RECORD"
         private const val ACTION_STOP_RECORD = "cn.zhangheng.dylive.action.STOP_RECORD"
         private const val ACTION_REFRESH = "cn.zhangheng.dylive.action.REFRESH"
+        private const val ACTION_RESTORE = "cn.zhangheng.dylive.action.RESTORE"
         private const val EXTRA_RID = "cn.zhangheng.dylive.extra.RID"
 
         /** 通知栏动作里表示「所有房间」：多房间时按钮写「全部停止监听 / 停止全部录制」 */
@@ -116,6 +117,15 @@ class MonitorService : Service(), SessionHost {
 
         fun start(ctx: Context) {
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+
+        /**
+         * 接着上次的监听列表跑（设置里「保持上次监听状态」打开时，打开 App 就走这里）。
+         * 只恢复监听，不恢复「是否在录制」——录制要不要开还得看房间自己的「开播自动录制」。
+         */
+        fun restoreAll(ctx: Context) {
+            val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_RESTORE)
             ContextCompat.startForegroundService(ctx, intent)
         }
 
@@ -448,7 +458,14 @@ class MonitorService : Service(), SessionHost {
         // 系统把服务重新拉起来时没有 intent（START_STICKY）：按上次的监听列表逐个还原，
         // 这是多房间能扛住「后台被杀」的关键，不能只恢复 Prefs.webRid 一个
         if (intent == null) {
-            restoreWatching()
+            restoreWatching("服务被重新启动")
+            ensureTicker()
+            return START_STICKY
+        }
+
+        // 打开 App 时：设置里「保持上次监听状态」开着，就把上次的监听列表接着跑
+        if (intent.action == ACTION_RESTORE) {
+            restoreWatching("打开 App 时")
             ensureTicker()
             return START_STICKY
         }
@@ -505,15 +522,16 @@ class MonitorService : Service(), SessionHost {
         return START_STICKY
     }
 
-    /** 服务被系统重拉：把上次还在监听的房间按列表恢复（不含「是否在录制」——录制需用户在场） */
-    private fun restoreWatching() {
+    /** 服务被系统重拉 / 打开 App（保持上次监听状态）：把上次还在监听的房间按列表恢复
+     *  （不含「是否在录制」——录制需用户在场或由房间的「开播自动录制」决定） */
+    private fun restoreWatching(reason: String) {
         val rids = Prefs.watchingRids().take(maxRooms)
         if (rids.isEmpty()) {
-            AppState.log("服务被重新启动，但没有需要恢复的监听")
+            AppState.log("$reason，但没有需要恢复的监听")
             finishService()
             return
         }
-        AppState.log("服务被重新启动，恢复 ${rids.size} 个房间的监听")
+        AppState.log("$reason，恢复 ${rids.size} 个房间的监听")
         rids.forEach { startRoom(it, false) }
     }
 

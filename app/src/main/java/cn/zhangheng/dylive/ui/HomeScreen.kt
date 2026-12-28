@@ -173,10 +173,18 @@ fun HomeScreen() {
         // 设置页改过的刷新间隔先在界面上生效，别等下一轮探测
         AppState.pollSec.value = Prefs.pollSec
         // 上次监听过的房间（可能不止一个）先铺到列表里：昵称/头像用缓存，状态是未监听
-        val saved = Prefs.watchingRids().ifEmpty {
+        val watching = Prefs.watchingRids()
+        val saved = watching.ifEmpty {
             listOf(Prefs.webRid).filter { it.isNotBlank() }
         }
         saved.forEach { RoomCache.restoreIntoRoom(it) }
+        // 「保持上次监听状态」（设置 → 后台运行，默认开）：服务已经不在跑（重装/强停/关机后打开 App）
+        // 就按上次的监听列表自动接着盯上，免得每次打开都是一排「未监听」要手动点
+        if (Prefs.restoreWatch && watching.isNotEmpty() &&
+            SessionHub.rooms.value.none { it.monitoring }
+        ) {
+            MonitorService.restoreAll(ctx)
+        }
     }
 
     // 打开「新增监听」对话框时重读一次最近记录，保证看到的是最新的昵称

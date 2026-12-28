@@ -133,6 +133,14 @@ object Prefs {
     // ------------------------------------------------------------ 正在监听的房间（重启后恢复）
     // 前台服务被系统杀掉后 START_STICKY 回来时没有 intent，只能靠这份列表把监听还原。
 
+    /**
+     * 保持上次监听状态：重新打开 App 时把上次还在监听的房间自动接着盯上（默认开）。
+     * 关掉则每次打开都是「未监听」，需要手动一个个点开始。
+     */
+    var restoreWatch: Boolean
+        get() = sp.getBoolean("restore_watch", true)
+        set(v) = sp.edit().putBoolean("restore_watch", v).apply()
+
     fun watchingRids(): List<String> {
         val raw = sp.getString("watching_rids", "") ?: ""
         return raw.split(',', '\n').map { it.trim() }.filter { it.isNotBlank() }.distinct()

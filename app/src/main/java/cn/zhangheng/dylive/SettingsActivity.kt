@@ -99,6 +99,8 @@ private fun SettingsScreen(onExit: () -> Unit) {
     var autoRec by remember { mutableStateOf(Prefs.autoRecord) }
     // 循环监听：下播后是否继续守着等下一场
     var loopOn by remember { mutableStateOf(Prefs.loopListen) }
+    // 保持上次监听状态：打开 App 时自动接着盯上次在监听的房间
+    var restoreWatch by remember { mutableStateOf(Prefs.restoreWatch) }
     // 健康检查：总开关、停滞自动重启、告警通知（口径与 PC 端 record.health.* 一致）
     var healthOn by remember { mutableStateOf(Prefs.healthEnabled) }
     var healthRestartOn by remember { mutableStateOf(Prefs.healthAutoRestart) }
@@ -421,6 +423,16 @@ private fun SettingsScreen(onExit: () -> Unit) {
             item {
                 PanelCard {
                     Column(Modifier.fillMaxWidth()) {
+                        SwitchRow(
+                            "保持上次监听状态",
+                            "重新打开 App 时自动把上次还在监听的房间接着盯上，不用一个个点「开始监听」；" +
+                                "关掉则每次打开都是「未监听」。手动停过的房间不会自己回来。",
+                            restoreWatch
+                        ) {
+                            restoreWatch = it
+                            Prefs.restoreWatch = it
+                        }
+                        RowDivider()
                         InfoRow(
                             "电池优化",
                             if (batteryOk) "已加入白名单，长时间监听不会被掐断"
