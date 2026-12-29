@@ -35,6 +35,7 @@ import okhttp3.Call
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
 
 /**
  * 一个直播间的监听 + 录制会话。
@@ -173,18 +174,23 @@ class RoomSession(
     /** 本房间的探测间隔：每个房间可以不一样，改设置后下一轮立即生效 */
     private fun pollDelayMs(): Long = state().pollSec.coerceAtLeast(Prefs.POLL_MIN) * 1000L
 
-    /** 本轮实际等待：本房间频率 × 平台风控降频倍率（只在这一个平台，全局等价） */
+    /**
+     * 本轮实际等待：配置值 + 0~20% 随机抖动（只会变慢，不会比配置更密），再乘平台风控降频倍率。
+     * 和 PC 端 `RoomMonitor.jitteredDelaySec` 同口径：固定 sleep 会让同时启动的房间相位长期一致，
+     * 每隔一轮堆出一次「全体一起发请求」的尖峰；风控看的是短窗口内的请求密度，脉冲比均匀更像机器。
+     */
     private fun effectivePollDelayMs(): Long {
         val base = pollDelayMs()
         val factor = RiskControl.slowdownFactor()
+        val jittered = base + Random.nextLong(base / 5 + 1)
         if (factor <= 1.0) {
             if (slowdownLogged) {
                 slowdownLogged = false
                 log("平台风控降频已结束，刷新间隔恢复到 ${base / 1000}s")
             }
-            return base
+            return jittered
         }
-        val slow = (base * factor).toLong()
+        val slow = (jittered * factor).toLong()
         if (!slowdownLogged) {
             slowdownLogged = true
             log(
