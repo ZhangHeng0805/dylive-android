@@ -145,7 +145,7 @@ object RiskControl {
             )
         }
         if (detail.isNotBlank()) {
-            AppState.log("风控命中：$rid ${kind.label}（第 $hits 次）｜$detail")
+            AppState.logRoom(rid, msg = "风控命中：${kind.label}（第 $hits 次）｜$detail")
         }
         return paused
     }

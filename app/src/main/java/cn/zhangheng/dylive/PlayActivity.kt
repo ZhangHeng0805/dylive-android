@@ -348,7 +348,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             withContext(Dispatchers.Main) {
                 if (ok) {
                     Toast.makeText(ctx, "已保存到相册「Download/【星曦向荣】…/截图」，文件：$name", Toast.LENGTH_LONG).show()
-                    AppState.log("截帧：$name（${dir.absolutePath}）")
+                    AppState.logRoom(rid, nick, "截帧：$name（${dir.absolutePath}）")
                 } else {
                     Toast.makeText(ctx, "截帧保存失败", Toast.LENGTH_SHORT).show()
                 }
@@ -364,7 +364,8 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             val list = DlnaCaster.discover(ctx)
             renderers = list
             scanning = false
-            AppState.log(
+            AppState.logRoom(
+                rid, nick,
                 if (list.isEmpty()) "投屏扫描：局域网里没发现 DLNA 设备"
                 else "投屏扫描：发现 ${list.size} 台（${list.joinToString("、") { it.name }}）"
             )
@@ -380,7 +381,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
         if (r == null) return
         scope.launch {
             DlnaCaster.stop(r)
-            AppState.log("停止投屏：${r.name}")
+            AppState.logRoom(rid, nick, "停止投屏：${r.name}")
             Toast.makeText(ctx, "已停止投屏", Toast.LENGTH_SHORT).show()
         }
     }
@@ -420,7 +421,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
             casting = r
             castSheet = false
             castBusy = false
-            AppState.log("投屏：${r.name}，${Quality.zh(hls.quality)}（本机中转 $local）")
+            AppState.logRoom(rid, nick, "投屏：${r.name}，${Quality.zh(hls.quality)}（本机中转 $local）")
             Toast.makeText(ctx, "已投屏到 ${r.name}（${Quality.zh(hls.quality)}）", Toast.LENGTH_SHORT).show()
             // 判断"电视真在播"只看它有没有来拿分片：小米那台明明在播，TransportState 却一直报 STOPPED，
             // 拿状态判断会误续投，越续越乱
@@ -429,7 +430,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 Toast.makeText(ctx, "电视没来拉流（这类电视多数只能放最低码率），换台设备再试", Toast.LENGTH_LONG).show()
                 return@launch
             }
-            AppState.log("投屏：${r.name} 已在拉流，开始守着")
+            AppState.logRoom(rid, nick, "投屏：${r.name} 已在拉流，开始守着")
             castGuard?.cancel()
             castGuard = launch {
                 while (true) {
@@ -438,7 +439,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                     if (cur.controlUrl != r.controlUrl) break
                     // 25 秒都没来拿分片，说明电视那头真断/播完了，把同一个地址重新推一次
                     if (System.currentTimeMillis() - HlsCastServer.lastSegmentAt() < 25000) continue
-                    AppState.log("投屏：${cur.name} 超过 25 秒没拉流，自动续投")
+                    AppState.logRoom(rid, nick, "投屏：${cur.name} 超过 25 秒没拉流，自动续投")
                     DlnaCaster.cast(cur, local, caption.ifBlank { "抖音直播" })
                 }
             }
@@ -867,7 +868,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                         ControlButton("旋转", active = rotation != 0) {
                             rotation = (rotation + 90) % 360
                             rotating = true
-                            AppState.log("画面旋转 $rotation°")
+                            AppState.logRoom(rid, nick, "画面旋转 $rotation°")
                         }
                         Spacer(Modifier.width(7.dp))
                         ControlButton("全屏") {

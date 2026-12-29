@@ -196,7 +196,7 @@ class MonitorService : Service(), SessionHost {
             Prefs.setLoopOf(rid, loop)
             Prefs.setAutoRecordOf(rid, autoRec)
             SessionHub.patch(rid) { it.copy(pollSec = pollSec, loop = loop, autoRec = autoRec) }
-            AppState.log("房间 $rid 设置：频率 ${pollSec}s / 循环监听 ${if (loop) "开" else "关"} / 开播自动录制 ${if (autoRec) "开" else "关"}")
+            AppState.logRoom(rid, msg = "房间设置：频率 ${pollSec}s / 循环监听 ${if (loop) "开" else "关"} / 开播自动录制 ${if (autoRec) "开" else "关"}")
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_ROOM_SETTINGS)
                 .putExtra(EXTRA_RID, rid)
                 .putExtra(EXTRA_POLL, pollSec)
@@ -211,7 +211,7 @@ class MonitorService : Service(), SessionHost {
             Prefs.removeWatchingRid(rid)
             SessionHub.remove(rid)
             if (Prefs.webRid == rid) Prefs.webRid = ""
-            AppState.log("已移除房间 $rid")
+            AppState.logRoom(rid, msg = "移除房间（停止监听并清掉房间设置）")
             val intent = Intent(ctx, MonitorService::class.java).setAction(ACTION_DROP_ROOM)
                 .putExtra(EXTRA_RID, rid)
             quietly { ctx.startService(intent) }
@@ -489,11 +489,8 @@ class MonitorService : Service(), SessionHost {
                 updateNotification()
             }
             ACTION_REFRESH -> {
-                val s = sessions[rid]
-                if (s != null) {
-                    AppState.log("手动刷新：$rid")
-                    s.requestRefresh()
-                }
+                // 会话自己会记「手动刷新：跳过等待，立即重跑一轮」（带房间前缀），这里不再重复记
+                sessions[rid]?.requestRefresh()
             }
             ACTION_START_RECORD -> startRoom(rid, true)
             ACTION_ROOM_SETTINGS -> {
@@ -577,7 +574,7 @@ class MonitorService : Service(), SessionHost {
         val s = sessions.remove(rid) ?: return
         Prefs.removeWatchingRid(rid)
         s.requestStop()
-        AppState.log("正在停止 $rid：等待当前分段封片")
+        AppState.logRoom(rid, msg = "正在停止：等待当前分段封片")
         scope.launch {
             withTimeoutOrNull(30_000) { while (s.isRunning()) delay(200) }
             waitSeals()

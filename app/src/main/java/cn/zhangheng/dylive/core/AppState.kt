@@ -73,6 +73,18 @@ object AppState {
         logs.value = (logs.value + line).takeLast(300)
     }
 
+    /**
+     * 房间级日志：界面行首带上「[昵称-房间号]」，多房间并行时一眼看出是哪一路在说话。
+     * [nick] 传空就退回本地缓存的昵称（接口给过就存着），再没有就只写房间号。
+     */
+    fun logRoom(rid: String, nick: String? = null, msg: String) {
+        val name = nick?.takeIf { it.isNotBlank() } ?: Prefs.cachedNick(rid)
+        val who = if (name.isBlank()) "[$rid]" else "[$name-$rid]"
+        Log.i("DyLive", "$who $msg")
+        val line = "${fmt.format(Date())}  $who  $msg"
+        logs.value = (logs.value + line).takeLast(300)
+    }
+
     // ---------------------------------------------------------------- 兜底取流地址（按房间存）
 
     private val manualUrls = ConcurrentHashMap<String, String>()

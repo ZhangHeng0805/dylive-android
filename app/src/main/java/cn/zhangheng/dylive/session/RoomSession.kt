@@ -260,9 +260,9 @@ class RoomSession(
         }
     }
 
-    /** 写运行日志：全局滚动日志 + 本房间的「…监听.log」 */
+    /** 写运行日志：全局滚动日志（带「[昵称-房间号]」前缀）+ 本房间的「…监听.log」 */
     fun log(msg: String) {
-        AppState.log(msg)
+        AppState.logRoom(rid, state().nick, msg)
         val f = logFile ?: return
         synchronized(logLock) { quietly { f.appendText("${Archive.logTime()} : $msg\n") } }
     }
