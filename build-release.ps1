@@ -18,7 +18,8 @@ param(
     [switch]$NoInstall,
     [string]$Serial,
     [int]$Bump = 0,
-    [string]$StorePassword = 'dylive2026'
+    # 密码不写进脚本：默认从本地 keystore.properties 读，读不到才让人输
+    [string]$StorePassword
 )
 
 $ErrorActionPreference = 'Continue'
@@ -128,6 +129,30 @@ $versionCode = if ($gradleText -match 'versionCode\s*=\s*(\d+)')      { $Matches
 
 # ---------- 3. 固定签名 ----------
 Step '准备正式版签名'
+
+# 密码只在本地 keystore.properties（已进 .gitignore），仓库里不留任何明文密码
+function Read-KsProps([string]$path) {
+    $h = @{}
+    if (Test-Path -LiteralPath $path) {
+        foreach ($line in Get-Content -LiteralPath $path -Encoding UTF8) {
+            if ($line -match '^\s*([^#=\s]+)\s*=\s*(.*)$') { $h[$Matches[1]] = $Matches[2].Trim() }
+        }
+    }
+    $h
+}
+$ksProps = Read-KsProps $propsFile
+if (-not $StorePassword) { $StorePassword = $ksProps['storePassword'] }
+if (-not $StorePassword) {
+    $sec = Read-Host '输入正式版签名密码（第一次运行会用它生成固定证书）' -AsSecureString
+    $StorePassword = [System.Net.NetworkCredential]::new('', $sec).Password
+}
+$keyPassword = $ksProps['keyPassword']
+if (-not $keyPassword) { $keyPassword = $StorePassword }
+if ($ksProps['storeFile'] -and -not (Test-Path -LiteralPath $ksFile)) {
+    $alt = Join-Path $root $ksProps['storeFile']
+    if (Test-Path -LiteralPath $alt) { $ksFile = $alt }
+}
+
 if (-not (Test-Path -LiteralPath $ksFile) -or -not (Test-Path -LiteralPath $propsFile)) {
     New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
     $keytool = Join-Path $env:JAVA_HOME 'bin\keytool.exe'
@@ -136,7 +161,7 @@ if (-not (Test-Path -LiteralPath $ksFile) -or -not (Test-Path -LiteralPath $prop
     $r = Invoke-Native $keytool @(
         '-genkeypair', '-v', '-keystore', $ksFile, '-alias', $alias,
         '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10000',
-        '-storepass', $StorePassword, '-keypass', $StorePassword,
+        '-storepass', $StorePassword, '-keypass', $keyPassword,
         '-dname', 'CN=ZhangHeng, OU=LiveMonitor, O=XingXiXiangRong, L=Honghe, ST=Yunnan, C=CN'
     )
     if ($r.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $ksFile)) {
@@ -147,7 +172,7 @@ if (-not (Test-Path -LiteralPath $ksFile) -or -not (Test-Path -LiteralPath $prop
         'storeFile=keystore/dylive-release.jks',
         "storePassword=$StorePassword",
         "keyAlias=$alias",
-        "keyPassword=$StorePassword"
+        "keyPassword=$keyPassword"
     ) -join "`r`n"
     [System.IO.File]::WriteAllText($propsFile, $props + "`r`n", [System.Text.UTF8Encoding]::new($false))
     Write-Host "已生成：$ksFile" -ForegroundColor Green

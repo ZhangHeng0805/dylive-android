@@ -417,6 +417,13 @@ $env:JAVA_HOME = 'E:\Program Files\Android\Android Studio\jbr'
 
 **固定签名**：第一次运行会自动生成 `keystore\dylive-release.jks` 与 `keystore.properties`（密码在里面），都已进 `.gitignore`，不会提交。以后每一版都用这把证书，能互相覆盖升级；**换了证书老用户就装不上新版**，别删这个目录，换机器时把整个 `keystore\` 拷过去。
 
+**密码不放仓库**：脚本里没有任何明文密码，运行时先读 `keystore.properties` 的 `storePassword` / `keyPassword`，读不到才提示输入（也可以 `-StorePassword` 临时传）。万一密码被截图、日志或旧提交泄出去，用下面这条换掉即可——只改密码，证书和私钥不动，签名 SHA1 不变，已装的用户照样能覆盖升级：
+
+```powershell
+keytool -storepasswd -keystore keystore\dylive-release.jks -storepass <旧密码> -new <新密码>
+# 同步改 keystore.properties 里的 storePassword / keyPassword 两行
+```
+
 `app/build.gradle.kts` 里 release 读 `keystore.properties`，没有该文件时退回 debug 签名（只够本机测试、不能分发，所以正式包一定走这个脚本）。
 
 ---
