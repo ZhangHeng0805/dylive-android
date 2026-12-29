@@ -292,7 +292,7 @@ fun HomeScreen() {
                             Text("还没有直播间", fontSize = 12.sp, color = Panel.Sub)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                "点上面「新增直播监听」填房间号、链接或分享口令",
+                                "点上面「新增直播监听」填抖音直播间号、链接或分享口令",
                                 fontSize = 10.sp,
                                 color = Panel.Muted
                             )
@@ -571,7 +571,7 @@ fun HomeScreen() {
                         Spacer(Modifier.height(10.dp))
                     }
                     Text(
-                        "填直播间号，或者直接粘贴直播间链接、v.douyin.com 分享短链、App 分享口令（一整段带链接的文字），会自动认出房间号。",
+                        "填抖音直播间号，或者直接粘贴抖音直播间链接、v.douyin.com 分享短链、抖音 App 分享口令（一整段带链接的文字），会自动认出房间号。",
                         fontSize = 12.sp,
                         color = Panel.Muted
                     )
@@ -582,9 +582,9 @@ fun HomeScreen() {
                             draftInput = it.take(600)
                             parseError = ""
                         },
-                        label = { Text("直播间号 / 链接 / 分享口令") },
+                        label = { Text("抖音直播间号 / 链接 / 口令") },
                         // 空的时候只给说明，不放示例房间号：清空后留一串数字看着像已经填好了
-                        placeholder = { Text("粘贴直播间链接或分享口令，也可以直接输房间号") },
+                        placeholder = { Text("粘贴抖音直播间链接或分享口令，也可以直接输房间号") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
@@ -680,7 +680,7 @@ fun HomeScreen() {
                         // 用户看不到任何原因，比报错更难受
                         if (input.isEmpty()) {
                             parsing = true
-                            parseError = "请先填直播间号，或者粘贴直播间链接、分享口令"
+                            parseError = "请先填抖音直播间号，或者粘贴直播间链接、分享口令"
                             parsing = false
                             return@TextButton
                         }
