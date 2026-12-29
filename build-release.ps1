@@ -193,8 +193,15 @@ if ($ksSha1) { Write-Host "证书 SHA1：$ksSha1" -ForegroundColor DarkGray }
 Step "构建 release：v$versionName ($versionCode)"
 $logFile = Join-Path $root 'build\release-build.log'
 New-Item -ItemType Directory -Force -Path (Split-Path -LiteralPath $logFile) | Out-Null
-& (Join-Path $root 'gradlew.bat') assembleRelease --console=plain 2>&1 |
-    Tee-Object -FilePath $logFile | Out-Host
+# 合并 stderr 的活交给 cmd 做：Windows PowerShell 5.1 一旦把 native 的 stderr 接进自己的管道，
+# 就会包成 RemoteException / NativeCommandError 红字，JDK 的 WARNING 看着像构建失败
+$gradlew = Join-Path $root 'gradlew.bat'
+$noise   = '^WARNING: (A restricted method|java\.lang\.System::load|Use --enable-native-access|Restricted methods will be blocked)'
+& cmd.exe /c "`"$gradlew`" assembleRelease --console=plain 2>&1" |
+    Tee-Object -FilePath $logFile | ForEach-Object {
+        # JDK 25 的 native-access 提示只是噪音，跟构建结果无关
+        if ("$_" -notmatch $noise) { Write-Host $_ }
+    }
 $buildCode = $LASTEXITCODE
 if ($buildCode -ne 0) {
     Write-Host "`n构建失败，关键信息：" -ForegroundColor Red
