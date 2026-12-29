@@ -402,6 +402,23 @@ $env:JAVA_HOME = 'E:\Program Files\Android\Android Studio\jbr'
 
 单机装指定设备：`adb -s <serial> install -r app\build\outputs\apk\debug\app-debug.apk`。
 
+### 出正式版（release）
+
+双击工程根目录的 `build-release.bat`，或命令行：
+
+```powershell
+.\build-release.ps1                 # 打正式包 + 复制到 dist\；连着设备就装上并启动
+.\build-release.ps1 -NoInstall      # 只出包，不装机
+.\build-release.ps1 -Serial <serial>   # 多台设备时指定装哪台
+.\build-release.ps1 -Bump 121       # 顺手把 versionCode 改成 121 再打
+```
+
+脚本做四件事：切到 JDK 17+（本机 `JAVA_HOME` 默认指向 jdk8，脚本会自动改用 Android Studio 的 jbr）→ 打包 `assembleRelease` → 打印 APK 路径 / 版本 / 大小 / SHA256 / 签名 SHA1（和固定证书不一致会红字告警）→ 复制一份到 `dist\【星曦向荣】直播监听-v<版本>.apk`。
+
+**固定签名**：第一次运行会自动生成 `keystore\dylive-release.jks` 与 `keystore.properties`（密码在里面），都已进 `.gitignore`，不会提交。以后每一版都用这把证书，能互相覆盖升级；**换了证书老用户就装不上新版**，别删这个目录，换机器时把整个 `keystore\` 拷过去。
+
+`app/build.gradle.kts` 里 release 读 `keystore.properties`，没有该文件时退回 debug 签名（只够本机测试、不能分发，所以正式包一定走这个脚本）。
+
 ---
 
 ## 十一、实测记录

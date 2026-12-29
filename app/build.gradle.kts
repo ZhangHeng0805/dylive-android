@@ -1,7 +1,17 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// 正式版签名：根目录 keystore.properties 存在就用它，否则 release 退回 debug 签名（只能本机装，不能分发）
+val signProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+val releaseStore = signProps.getProperty("storeFile")?.let { rootProject.file(it) }
 
 android {
     namespace = "cn.zhangheng.dylive"
@@ -16,9 +26,21 @@ android {
         versionName = "1.2.0"
     }
 
+    signingConfigs {
+        if (releaseStore != null && releaseStore.exists()) {
+            create("release") {
+                storeFile = releaseStore
+                storePassword = signProps.getProperty("storePassword")
+                keyAlias = signProps.getProperty("keyAlias")
+                keyPassword = signProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

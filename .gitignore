@@ -9,3 +9,7 @@
 .externalNativeBuild
 .cxx
 gradle/gradle-daemon-jvm.properties
+# 正式版签名与本地产物都不入库
+/keystore.properties
+/keystore/
+/dist/
