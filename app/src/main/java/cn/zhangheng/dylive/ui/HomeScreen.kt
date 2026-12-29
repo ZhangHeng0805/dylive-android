@@ -637,7 +637,14 @@ fun HomeScreen() {
                                 .verticalScroll(rememberScrollState())
                         ) {
                             recents.forEachIndexed { idx, r ->
-                                val isCur = r.rid == Prefs.webRid
+                                // 多房间并行之后「当前」这个说法不成立了：改成显示这条记录自己的状态，
+                                // 一眼能看出哪个还开着监听、哪个正在录
+                                val st = SessionHub.rooms.value.firstOrNull { it.rid == r.rid }
+                                val tag = when {
+                                    st?.recording == true -> "录制中" to Panel.Warn
+                                    st?.monitoring == true -> "监听中" to Panel.Ok
+                                    else -> null
+                                }
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -657,9 +664,9 @@ fun HomeScreen() {
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    if (isCur) {
+                                    if (tag != null) {
                                         Spacer(Modifier.width(6.dp))
-                                        Text("当前", fontSize = 9.sp, color = Panel.Ok)
+                                        Text(tag.first, fontSize = 9.sp, color = tag.second)
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Text(r.rid, fontSize = 10.sp, color = Panel.Muted)
