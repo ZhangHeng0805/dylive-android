@@ -477,13 +477,15 @@ class RoomSession(
         // 开播提醒只看 wasLiving 的跳变（未播 → 在播），不再单独记 liveLogged：
         // 录制结束/被手动停止后下一轮探测到仍在播，wasLiving 还是 true，就不会重复发开播提醒
 
-        // 首轮也先睡一个间隔（含抖动）再探测，和 PC 端一致：
-        // PC 的循环是 do { awaitNextRound(); refresh() }，第一轮就带随机间隔，
-        // 同时开始监听的几个房间之间天然错开，不会在启动瞬间一起打接口。
-        // 期间「手动刷新 / 收到即时指令 / 网络恢复」仍然可以提前唤醒。
-        sleepOrWait(effectivePollDelayMs())
+        // 启动时先立即探一轮，之后每轮才按「配置间隔 + 抖动」等待：对齐 PC 端的两段行为——
+        // MonitorMain.start() 进循环前先 refresh 一次把昵称/头像取回来（卡片马上有「更新于」），
+        // RoomMonitor.run() 的循环则是 do { awaitNextRound(); refresh() }，之后每轮都带随机间隔。
+        var firstRound = true
 
         while (running) {
+            // 首轮不等，从第二轮起先睡（含抖动）再探测，几个房间之间自然错峰
+            if (!firstRound) sleepOrWait(effectivePollDelayMs())
+            firstRound = false
             // 兜底页抓到的地址：只有在要录制时才用
             val manual = AppState.takeStreamUrl(rid)
             if (manual != null && recordWanted) {
@@ -583,7 +585,6 @@ class RoomSession(
                 } else {
                     patch { it.copy(status = "直播中（未录制）") }
                     host.onStateChanged()
-                    sleepOrWait(effectivePollDelayMs())
                 }
             } else {
                 failCount++
@@ -630,7 +631,6 @@ class RoomSession(
                 }
                 // 通知内容只跟状态走，不把失败原因塞进去（不然和定时刷新互相打架）
                 host.onStateChanged()
-                sleepOrWait(effectivePollDelayMs())
             }
         }
         patch { it.copy(monitoring = false, aRouteFailed = false, riskPaused = false, riskRemainSec = 0L) }

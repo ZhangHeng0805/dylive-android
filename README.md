@@ -350,7 +350,7 @@ PC 端挂在 cpolar 隧道后面，域名重启就换，所以只认 GitHub Page
 - 判定点只有一处：`resolve/DouyinResolver.resolve()` 在拿到响应的第一时间判断（HTTP 码、是不是 JSON、正文关键词），命中就 `RiskControl.record(rid, kind, detail)`，同房间同类型 3 秒去重（一次抓取里 HTTP 码判定和正文判定都算同一笔，不会把连续分一次刷满）。网络异常（超时/DNS/连接重置）**不**算风控。
 - 每轮结束调 `finishRound(rid, roundStartMs)`：`roomLastHit > roundStart` 才算这一轮被拦（等号算没被拦，宁可少记一次拦截也不凭空续上连续分），否则清掉该房间的连续权重；同时给全局窗口记一次成功/被拦。
 - 轮首 `gate(rid)`：返回 `skip + 剩余秒数 + 原因`；暂停刚结束时顺手发一条「暂停结束」告警。所有会请求接口的地方都过这道门：主循环（未开播/在播未录）、画质检测协程、录制断流后的重取地址、健康检查触发的重启重取。
-- 间隔：`effectivePollDelayMs() = (本房间 pollSec + 0~20% 随机抖动) × RiskControl.slowdownFactor()`，降频倍率只有 1.0 / 2.0 两档。抖动只让间隔变长、不会比配置更密（和 PC 端 `RoomMonitor.jitteredDelaySec` 同口径）：固定 sleep 会让同时启动的房间相位长期一致，每隔一轮堆出一次「所有房间一起发请求」的尖峰，而风控看的是短窗口内的请求密度，脉冲比均匀更像机器。主循环和录制期间的画质检测协程都走这个函数，而且主循环在**首轮探测前也先睡一个这样的间隔**（PC 端循环本来就是 `do { awaitNextRound(); refresh() }`），所以同时开始监听的房间不会在启动那一瞬间一起打接口——代价是点「开始监听」后第一次「更新于」要等到一个间隔之后，想立刻看结果点卡片右上角的刷新按钮即可提前唤醒。
+- 间隔：`effectivePollDelayMs() = (本房间 pollSec + 0~20% 随机抖动) × RiskControl.slowdownFactor()`，降频倍率只有 1.0 / 2.0 两档。抖动只让间隔变长、不会比配置更密（和 PC 端 `RoomMonitor.jitteredDelaySec` 同口径）：固定 sleep 会让同时启动的房间相位长期一致，每隔一轮堆出一次「所有房间一起发请求」的尖峰，而风控看的是短窗口内的请求密度，脉冲比均匀更像机器。主循环和录制期间的画质检测协程都走这个函数。启动时和 PC 的两段行为对齐：先**立即探一轮**把昵称、头像、「更新于」铺上（对应 `MonitorMain.start()` 进循环前的 `refresh(false)`），之后每一轮才先睡这个带抖动的间隔再探测（对应 `RoomMonitor.run()` 的 `do { awaitNextRound(); refresh() }`），几个同时开始监听的房间不会长期同步成「一起发请求」的脉冲。
 - 暂停期间按 1 秒粒度 `patch` 剩余秒数（`sleepOrWait` 仍可被「停止监听 / 手动刷新 / 网络恢复」打断），因此卡片上的倒计时是活的，不会卡在一个不动的时间上。
 - 告警出口是 `RiskControl.notify`（`MonitorService.onCreate` 里注入成 `notifyHealth(WARN, …)`），所以和健康告警共用「无声」渠道、共用「告警发通知」开关。
 
