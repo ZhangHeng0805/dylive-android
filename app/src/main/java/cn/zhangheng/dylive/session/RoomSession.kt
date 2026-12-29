@@ -90,6 +90,14 @@ class RoomSession(
     @Volatile
     private var wasLiving = false
 
+    /**
+     * 上次记进日志的「未开播」原因。
+     * 未开播是常态：每轮都记一条，几十轮就把开播/下播、封片、告警这些关键日志挤出 300 条窗口，
+     * 所以只在第一次和原因真的变了时记一条，其它轮次安静等待。
+     */
+    @Volatile
+    private var lastOfflineWhy: String? = null
+
     /** 本场已封片分段的累计录制毫秒（分段/重连的空档不计） */
     @Volatile
     private var recAccMs = 0L
@@ -506,6 +514,8 @@ class RoomSession(
 
             if (r.living && r.streams.isNotEmpty()) {
                 failCount = 0
+                // 开播了：上一场留下的「未开播原因」作废，下一场再未开播要重新记一条
+                lastOfflineWhy = null
                 patch { it.copy(aRouteFailed = false) }
                 if (r.avatarUrl.isNotBlank()) loadAvatar(r.avatarUrl, rid)
                 if (r.coverUrl.isNotBlank()) loadCoverImage(r.coverUrl, rid)
@@ -599,7 +609,13 @@ class RoomSession(
                     Prefs.saveRoomInfo(rid, r.nickName, r.title.ifBlank { Prefs.cachedTitle(rid) })
                     syncRecentNick(rid, r.nickName)
                 }
-                if (failCount == 1 || failCount % 10 == 0) log("未开播：$why")
+                // 未开播是常态：只在第一次探测、以及原因真的变了时记一条，
+                // 别每轮（或每 10 轮）刷一条把开播/下播/封片/告警挤出日志窗口
+                if (why != lastOfflineWhy) {
+                    val first = lastOfflineWhy == null
+                    lastOfflineWhy = why
+                    log(if (first) "等待开播：$why" else "等待开播原因变了：$why（已连续 $failCount 轮）")
+                }
                 // 通知内容只跟状态走，不把失败原因塞进去（不然和定时刷新互相打架）
                 host.onStateChanged()
                 sleepOrWait(effectivePollDelayMs())
@@ -675,6 +691,8 @@ class RoomSession(
             log("画质检测已开启：每 ${state().pollSec} 秒校验一次，当前录【${Quality.zh(curQ)}】")
             var miss = 0
             var judgePaused = false
+            // 画质检测失败同样只在第一次和原因变化时记一条，别每 10 次刷屏
+            var missWhy: String? = null
             while (running && recordWanted && switchTarget == null) {
                 delay(effectivePollDelayMs())
                 if (!running || !recordWanted || switchTarget != null) return
@@ -698,8 +716,10 @@ class RoomSession(
                 if (!currentCoroutineContext().isActive) return
                 if (!rr.living || rr.streams.isEmpty()) {
                     miss++
-                    if (miss == 1 || miss % 10 == 0) {
-                        log("画质检测暂不可用（第 $miss 次）：${rr.error ?: "无流地址"}")
+                    val why = rr.error ?: "无流地址"
+                    if (why != missWhy) {
+                        missWhy = why
+                        log("画质检测暂不可用（第 $miss 次）：$why")
                     }
                     continue
                 }
