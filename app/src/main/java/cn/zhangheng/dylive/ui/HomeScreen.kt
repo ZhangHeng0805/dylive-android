@@ -583,7 +583,8 @@ fun HomeScreen() {
                             parseError = ""
                         },
                         label = { Text("直播间号 / 链接 / 分享口令") },
-                        placeholder = { Text("232551178364") },
+                        // 空的时候只给说明，不放示例房间号：清空后留一串数字看着像已经填好了
+                        placeholder = { Text("粘贴直播间链接或分享口令，也可以直接输房间号") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
