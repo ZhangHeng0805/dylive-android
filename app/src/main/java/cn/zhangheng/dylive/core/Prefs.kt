@@ -267,8 +267,21 @@ object Prefs {
         val old = list.firstOrNull { it.rid == id }
         list.removeAll { it.rid == id }
         list.add(0, RecentRoom(id, nick.ifBlank { old?.nick.orEmpty() }, System.currentTimeMillis()))
+        saveRecent(list.take(RECENT_MAX))
+    }
+
+    /** 删掉一条最近监听记录（对话框里每条后面的小叉） */
+    fun removeRecent(rid: String) {
+        val id = rid.trim()
+        if (id.isBlank()) return
+        val list = recentRooms()
+        if (list.none { it.rid == id }) return
+        saveRecent(list.filterNot { it.rid == id })
+    }
+
+    private fun saveRecent(list: List<RecentRoom>) {
         val arr = JSONArray()
-        list.take(RECENT_MAX).forEach { r ->
+        list.forEach { r ->
             arr.put(JSONObject().apply {
                 put("rid", r.rid)
                 put("nick", r.nick)

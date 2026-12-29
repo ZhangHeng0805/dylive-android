@@ -663,6 +663,24 @@ fun HomeScreen() {
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     Text(r.rid, fontSize = 10.sp, color = Panel.Muted)
+                                    // 单条删除：点这一下只删这条记录，不会把它填进输入框
+                                    Spacer(Modifier.width(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable {
+                                                Prefs.removeRecent(r.rid)
+                                                Toast.makeText(
+                                                    ctx,
+                                                    "已删除最近监听：${r.nick.ifBlank { Prefs.cachedNick(r.rid) }.ifBlank { r.rid }}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("✕", fontSize = 11.sp, color = Panel.Muted)
+                                    }
                                 }
                                 if (idx != recents.lastIndex) {
                                     HorizontalDivider(color = Panel.Line, thickness = 1.dp)
