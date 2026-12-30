@@ -133,8 +133,8 @@ object RiskControl {
         // 日志由调用方写（会话里有本房间的 监听.log），这里只负责数值与告警
         if (paused) {
             alert(
-                "直播间被风控暂停 · $rid",
-                "直播间 $rid 连续被平台风控拦截（最近一次：${kind.label}），" +
+                "直播间被风控暂停 · ${RoomId.display(rid)}",
+                "直播间 ${RoomId.display(rid)} 连续被平台风控拦截（最近一次：${kind.label}），" +
                     "已暂停该房间的刷新 ${coolMs / 60_000} 分钟。\n" +
                     "判定口径是「连续被拦」而不是单位时间次数，和本房间的刷新频率无关；" +
                     "暂停结束后只要有一轮正常就会清零重新计。\n" +
@@ -215,7 +215,7 @@ object RiskControl {
         }
         if (recoveredStrikes >= 0) {
             alert(
-                "直播间风控暂停结束 · $rid",
+                "直播间风控暂停结束 · ${RoomId.display(rid)}",
                 "直播间 $rid 的风控暂停已结束，恢复按正常间隔刷新。\n" +
                     "累计暂停次数：$recoveredStrikes 次（再次被拦会按翻倍时长处理）。\n" +
                     "当前统计：${summary()}"
@@ -288,7 +288,7 @@ object RiskControl {
                 ""
             }
             val paused = cools.filterValues { it.until > now }.map { (rid, cool) ->
-                "$rid（${(cool.until - now + 999) / 1000} 秒，${cool.reason}）"
+                "${RoomId.display(rid)}（${(cool.until - now + 999) / 1000} 秒，${cool.reason}）"
             }
             return buildString {
                 append(windowText)

@@ -2,7 +2,7 @@ package cn.zhangheng.dylive.core
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import cn.zhangheng.dylive.resolve.DouyinResolver
+import cn.zhangheng.dylive.resolve.Resolvers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -21,7 +21,7 @@ object RoomProbe {
         if (rid.isBlank()) return@withContext false
         var ok = false
         quietly {
-            val r = DouyinResolver.resolve(rid)
+            val r = Resolvers.resolve(rid)
             SessionHub.ensure(rid)
             if (r.nickName.isNotBlank()) {
                 SessionHub.patch(rid) { it.copy(nick = r.nickName) }
@@ -29,10 +29,10 @@ object RoomProbe {
                 syncRecentNick(rid, r.nickName)
             }
             if (r.avatarUrl.isNotBlank()) {
-                fetchBitmap(r.avatarUrl)?.let { bmp -> SessionHub.patch(rid) { it.copy(avatar = bmp) } }
+                fetchBitmap(r.avatarUrl, rid)?.let { bmp -> SessionHub.patch(rid) { it.copy(avatar = bmp) } }
             }
             if (r.coverUrl.isNotBlank()) {
-                fetchBitmap(r.coverUrl)?.let { bmp -> SessionHub.patch(rid) { it.copy(cover = bmp) } }
+                fetchBitmap(r.coverUrl, rid)?.let { bmp -> SessionHub.patch(rid) { it.copy(cover = bmp) } }
             }
             ok = true
         }
@@ -48,11 +48,11 @@ object RoomProbe {
         }
     }
 
-    private fun fetchBitmap(url: String): Bitmap? = runCatching {
+    private fun fetchBitmap(url: String, rid: String): Bitmap? = runCatching {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", DouyinResolver.UA)
-            .header("Referer", DouyinResolver.REFERER)
+            .header("User-Agent", Resolvers.UA)
+            .header("Referer", Resolvers.referer(rid))
             .build()
         Http.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@use null

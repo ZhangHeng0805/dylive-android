@@ -1,18 +1,25 @@
 package cn.zhangheng.dylive.core
 
+import cn.zhangheng.dylive.resolve.BilibiliResolver
 import cn.zhangheng.dylive.resolve.DouyinResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 /**
- * 「新增直播监听」的输入解析：不管用户粘的是什么，最后都要落到抖音的 web_rid（一串数字）。
+ * 「新增直播监听」的输入解析：不管用户粘的是什么，最后都要落到一个平台 + 房间号。
  *
- * 支持四种写法：
+ * 抖音（web_rid，一串数字）支持四种写法：
  *  1. 纯房间号：232551178364
  *  2. 直播间链接：https://live.douyin.com/232551178364（带查询参数也行）
  *  3. 分享短链：https://v.douyin.com/xxxxxx/
  *  4. App 分享口令（一整段中文夹着短链）：「7- #直播 某某的直播间 https://v.douyin.com/xxx …」
+ *
+ * B 站（room_id）支持：
+ *  1. `bili:21452505`、纯房间号（对话框里把平台切到「B站」）
+ *  2. 直播间链接：https://live.bilibili.com/21452505（含 /blanc/ 无号直播）
+ *  3. 分享短链：https://b23.tv/xxxxxx
+ *  4. 分享文案里夹着上面任意一种链接
  *
  * 短链有个坑：v.douyin.com 会 302 到移动分享页
  * `webcast.amemv.com/douyin/webcast/reflow/<内部room_id>`，那串 19 位数字是 room_id，
@@ -44,8 +51,23 @@ object RoomInput {
 
     private val bareRidRe = Regex("""^\d{6,20}$""")
 
+    /** B 站：bili:21452505 / live.bilibili.com/21452505 / live.bilibili.com/blanc/21452505 */
+    private val biliPrefixRe = Regex("""^bili:(\d{3,12})$""", RegexOption.IGNORE_CASE)
+    private val biliLiveRe =
+        Regex("""live\.bilibili\.com/(?:[a-zA-Z]+/)?(\d{3,12})""", RegexOption.IGNORE_CASE)
+
+    /** B 站短链 b23.tv/xxxx（分享出来的都是这个） */
+    private val biliShortRe = Regex("""b23\.tv/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+
+    /** B 站页面 / 接口里的 room_id 字段 */
+    private val biliRoomFieldRe = Regex("""room_?id["'\s:=]+(\d{3,12})""", RegexOption.IGNORE_CASE)
+
+    /** B 站作品页（视频/专栏），不是直播间 */
+    private val biliVideoRe = Regex("""bilibili\.com/(video|read|bangumi|cheese)/""", RegexOption.IGNORE_CASE)
+
     private const val TIP =
-        "没认出直播间号。可以直接填纯数字房间号；或在抖音直播间点「分享 → 复制链接」，把整段口令粘进来"
+        "没认出直播间号。可以直接填纯数字房间号；也可以复制直播间链接（抖音 live.douyin.com/…、" +
+            "B站 live.bilibili.com/… 或 b23.tv 短链）粘进来"
 
     /** 只要房间号，失败返回 null（老的调用方用这个） */
     suspend fun parse(raw: String): String? = when (val r = parseDetailed(raw)) {
@@ -53,17 +75,35 @@ object RoomInput {
         is Result.Fail -> null
     }
 
-    /** 解析并带上失败原因，界面可以直接显示 */
-    suspend fun parseDetailed(raw: String): Result = withContext(Dispatchers.IO) {
+    /**
+     * 解析并带上失败原因，界面可以直接显示。
+     *
+     * [platform] 是用户在「新增」里没写链接、只填了一串纯数字时采用的平台；
+     * 只要文本里出现了平台域名（douyin / bilibili / b23.tv），就以链接为准，忽略这个选择。
+     */
+    suspend fun parseDetailed(
+        raw: String,
+        platform: LivePlatform = LivePlatform.DOUYIN
+    ): Result = withContext(Dispatchers.IO) {
         val text = raw.trim()
         if (text.isEmpty()) return@withContext Result.Fail("请先填直播间号，或者粘贴直播间链接、分享口令")
 
-        // 1) 纯数字
-        if (bareRidRe.matches(text)) return@withContext Result.Ok(text)
+        // 0) 已经是编码好的房间号
+        biliPrefixRe.find(text)?.let { return@withContext Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1])) }
 
-        // 2) 口令里抠链接：优先挑抖音域名的，避免抓到别的 App 的链接
+        // 1) 纯数字：按用户选的平台
+        if (bareRidRe.matches(text)) return@withContext Result.Ok(RoomId.of(platform, text))
+
+        // 2) 直接是 B 站直播间链接（含 /blanc/ 这种无号直播）
+        biliLiveRe.find(text)?.let {
+            return@withContext Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
+        }
+
+        // 3) 口令里抠链接：优先挑抖音域名的，避免抓到别的 App 的链接
         val urls = urlRe.findAll(text).map { it.value.trimEnd('.', ',', '，', '。', ')', '）') }.toList()
-        val url = urls.firstOrNull { it.contains("douyin", true) } ?: urls.firstOrNull()
+        val douyinUrl = urls.firstOrNull { it.contains("douyin", true) }
+        val biliUrl = urls.firstOrNull { it.contains("bilibili", true) || it.contains("b23.tv", true) }
+        val url = douyinUrl ?: biliUrl ?: urls.firstOrNull()
 
         if (url == null) {
             // 没链接：可能是「看看这个 live.douyin.com/123456789」这类文字
@@ -71,11 +111,56 @@ object RoomInput {
             return@withContext Result.Fail(TIP)
         }
 
-        // 3) 已经是直播间链接
+        // 4) 已经是抖音直播间链接
         liveRidRe.find(url)?.let { return@withContext Result.Ok(it.groupValues[1]) }
 
-        // 4) 短链 / 别的抖音链接：跟重定向，再从最终地址、页面、reflow 接口里找
+        // 5) B 站链接 / 短链
+        if (biliUrl != null) return@withContext resolveBilibiliLink(biliUrl)
+
+        // 6) 抖音短链 / 别的抖音链接：跟重定向，再从最终地址、页面、reflow 接口里找
         resolveLink(url)
+    }
+
+    /** b23.tv 短链、带参数的直播间链接：跟一次重定向再找 room_id */
+    private fun resolveBilibiliLink(url: String): Result {
+        biliLiveRe.find(url)?.let {
+            return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
+        }
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", BilibiliResolver.UA)
+            .header("Accept", "text/html,application/xhtml+xml,*/*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .get()
+            .build()
+        return try {
+            Http.client.newCall(req).execute().use { resp ->
+                val finalUrl = resp.request.url.toString()
+                biliLiveRe.find(finalUrl)?.let {
+                    return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
+                }
+                // 短链落在 B 站首页/作品页：不是直播间
+                if (biliVideoRe.containsMatchIn(finalUrl)) {
+                    return Result.Fail("这是 B 站视频/番剧的链接，不是直播间。请在直播间点「分享 → 复制链接」再粘贴")
+                }
+
+                val body = resp.body?.string().orEmpty()
+                    .let { if (it.length > 256 * 1024) it.take(256 * 1024) else it }
+                biliLiveRe.find(body)?.let {
+                    return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
+                }
+                // 分享页里房间号常写在脚本里的 "room_id":21452505
+                biliRoomFieldRe.find(body)?.let {
+                    return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
+                }
+                Result.Fail(
+                    "这个 B 站链接能打开，但没认出直播间号。" +
+                        "可以直接填 live.bilibili.com/ 后面那串数字"
+                )
+            }
+        } catch (e: Exception) {
+            Result.Fail("链接打不开（${e.javaClass.simpleName}）。检查网络后重试，或直接填房间号")
+        }
     }
 
     private fun resolveLink(url: String): Result {

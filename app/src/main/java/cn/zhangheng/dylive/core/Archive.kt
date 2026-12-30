@@ -66,22 +66,28 @@ object Archive {
         return if (cleaned.length > maxLen) cleaned.substring(0, maxLen) else cleaned
     }
 
-    /** <root>/抖音/<主播名>[<房间号>] —— 一个主播一个目录，下面是各天的录制 */
-    fun roomDir(nickName: String, webRid: String): File {
+    /** <root>/<平台>/<主播名>[<房间号>] —— 一个主播一个目录，下面是各天的录制 */
+    fun roomDir(nickName: String, rid: String): File {
         val nick = sanitize(nickName.ifBlank { UNKNOWN_NICK }, 40)
-        val rid = sanitize(webRid, 30)
-        return File(File(root(), PLATFORM), "$nick[$rid]")
+        val id = sanitize(RoomId.raw(rid), 30)
+        return File(File(root(), RoomId.platform(rid).dirName), "$nick[$id]")
     }
 
-    /** <root>/抖音/<主播名>[<房间号>]/<yyyy-MM-dd> */
-    fun sessionDir(nickName: String, webRid: String, at: Long): File =
-        File(roomDir(nickName, webRid), dateDir(at))
+    /** <root>/<平台>/<主播名>[<房间号>]/<yyyy-MM-dd> */
+    fun sessionDir(nickName: String, rid: String, at: Long): File =
+        File(roomDir(nickName, rid), dateDir(at))
 
     /** 【主播名】抖音直播录制yyyy-MM-dd HH-mm-ss[标题] */
-    fun baseName(nickName: String, title: String, at: Long): String {
+    fun baseName(nickName: String, title: String, at: Long, rid: String): String {
         val nick = sanitize(nickName.ifBlank { UNKNOWN_NICK }, 40)
         val t = sanitize(title, 40)
-        return "【$nick】${PLATFORM}直播录制${fileTime(at)}[$t]"
+        return "【$nick】${RoomId.platform(rid).fileWord}直播录制${fileTime(at)}[$t]"
+    }
+
+    /** 【主播名】抖音直播截帧yyyy-MM-dd HH-mm-ss（纯享播放截帧；扩展名由调用方加） */
+    fun shotName(nickName: String, rid: String, at: Long): String {
+        val nick = sanitize(nickName.ifBlank { UNKNOWN_NICK }, 40)
+        return "【$nick】${RoomId.platform(rid).fileWord}直播截帧${fileTime(at)}"
     }
 
     fun segmentFile(dir: File, base: String, index: Int): File =

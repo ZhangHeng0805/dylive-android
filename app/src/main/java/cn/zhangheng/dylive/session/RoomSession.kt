@@ -20,7 +20,7 @@ import cn.zhangheng.dylive.core.quietly
 import cn.zhangheng.dylive.health.HealthLevel
 import cn.zhangheng.dylive.health.HealthMonitor
 import cn.zhangheng.dylive.record.StopReason
-import cn.zhangheng.dylive.resolve.DouyinResolver
+import cn.zhangheng.dylive.resolve.Resolvers
 import cn.zhangheng.dylive.resolve.ResolveResult
 import cn.zhangheng.dylive.resolve.StreamOption
 import kotlinx.coroutines.CoroutineScope
@@ -518,7 +518,7 @@ class RoomSession(
             }
 
             val roundStart = System.currentTimeMillis()
-            val r = DouyinResolver.resolve(rid)
+            val r = Resolvers.resolve(rid)
             // 这一轮结束：命中与否交给 RiskControl 记窗口 + 清连续分
             RiskControl.finishRound(rid, roundStart)
             // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
@@ -646,7 +646,7 @@ class RoomSession(
         val title = first?.title.orEmpty().ifBlank { state().title }.ifBlank { Prefs.cachedTitle(rid) }
         val dir = Archive.sessionDir(nick, rid, openedAt)
         dir.mkdirs()
-        val base = Archive.baseName(nick, title, openedAt)
+        val base = Archive.baseName(nick, title, openedAt, rid)
         logFile = Archive.logFile(dir, base)
 
         patch {
@@ -720,7 +720,7 @@ class RoomSession(
                     log("风控暂停结束，恢复录制画质检测")
                 }
                 val roundStart = System.currentTimeMillis()
-                val rr = DouyinResolver.resolve(rid)
+                val rr = Resolvers.resolve(rid)
                 // 录制期间主循环是不刷新的（都在这条协程里），这一路的探测同样算「监听刷新」
                 RiskControl.finishRound(rid, roundStart)
                 if (rr.retryable) health.noteRefreshFail(rr.error ?: "未知原因")
@@ -827,7 +827,7 @@ class RoomSession(
                 sleepOrWait(2_000L)
                 if (!running || !recordWanted) break
                 val hStart = System.currentTimeMillis()
-                val rh = DouyinResolver.resolve(rid)
+                val rh = Resolvers.resolve(rid)
                 RiskControl.finishRound(rid, hStart)
                 if (rh.living && rh.streams.isNotEmpty()) {
                     val picked = rh.streams.pickFlvBy(Prefs.recQuality) ?: current
@@ -870,7 +870,7 @@ class RoomSession(
             sleepOrWait(waitMs)
             if (!running || !recordWanted) break
             val rStart = System.currentTimeMillis()
-            val r = DouyinResolver.resolve(rid)
+            val r = Resolvers.resolve(rid)
             RiskControl.finishRound(rid, rStart)
             if (r.living && r.streams.isNotEmpty()) {
                 current = r.streams.pickFlvBy(Prefs.recQuality) ?: r.streams.first()
@@ -896,8 +896,8 @@ class RoomSession(
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url(opt.url)
-                .header("User-Agent", DouyinResolver.UA)
-                .header("Referer", DouyinResolver.REFERER)
+                .header("User-Agent", Resolvers.UA)
+                .header("Referer", Resolvers.referer(rid))
                 .header("Accept", "*/*")
                 .header("Accept-Language", "zh-CN,zh;q=0.9")
                 .get()
@@ -1019,8 +1019,8 @@ class RoomSession(
     private fun fetchBytes(url: String): ByteArray? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", DouyinResolver.UA)
-            .header("Referer", DouyinResolver.REFERER)
+            .header("User-Agent", Resolvers.UA)
+            .header("Referer", Resolvers.referer(rid))
             .get()
             .build()
         return Http.client.newCall(req).execute().use { resp ->
@@ -1049,8 +1049,8 @@ class RoomSession(
                 if (dst.exists()) return@quietly
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", DouyinResolver.UA)
-                    .header("Referer", DouyinResolver.REFERER)
+                    .header("User-Agent", Resolvers.UA)
+                    .header("Referer", Resolvers.referer(rid))
                     .get()
                     .build()
                 Http.client.newCall(req).execute().use { resp ->

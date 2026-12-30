@@ -27,6 +27,7 @@ import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.RoomId
 import cn.zhangheng.dylive.core.RoomState
 import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.SessionHub
@@ -836,9 +837,9 @@ class MonitorService : Service(), SessionHost {
         val rid = st.rid
         val nick = st.nick.trim().ifBlank { Prefs.cachedNick(rid) }.ifBlank { "主播" }
         val text = if (live) {
-            "$nick 正在直播 ｜ ${st.title.ifBlank { "点击进入面板" }} ｜ 房间 $rid"
+            "$nick 正在直播 ｜ ${st.title.ifBlank { "点击进入面板" }} ｜ ${RoomId.display(rid)}"
         } else {
-            "$nick 已下播 ｜ 房间 $rid"
+            "$nick 已下播 ｜ ${RoomId.display(rid)}"
         }
         postEvent(
             rid = rid,
@@ -858,7 +859,10 @@ class MonitorService : Service(), SessionHost {
         postEvent(
             rid = "_test",
             title = "测试提醒 · 星曦向荣直播监听",
-            text = "看到这条横幅 + 听到提示音 + 手机震动，说明开播提醒通着。房间 ${Prefs.webRid}",
+            text = "看到这条横幅 + 听到提示音 + 手机震动，说明开播提醒通着。当前房间 " +
+                Prefs.webRid.ifBlank { "未添加" }.let {
+                    if (it == "未添加") it else "${RoomId.platform(it).label} ${RoomId.raw(it)}"
+                },
             logLabel = "已发送测试提醒"
         )
     }

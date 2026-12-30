@@ -106,8 +106,37 @@ fun Tag(
     }
 }
 
-/** 主按钮：PC 的紫实心（.btn-primary），高 34dp、圆角 8dp、白字 12sp */
+/**
+ * 平台选择用的小胶囊（新增监听里的「抖音 / B站」）：选中是主色浅底 + 主色描边，
+ * 未选中是白底灰字。比 Switch 省一排高度，也不会让人以为是开关。
+ */
 @Composable
+fun PlatformChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 26.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) Panel.SoftPrimary else Color.White)
+            .border(
+                1.dp,
+                if (selected) Panel.Primary else Panel.Line,
+                RoundedCornerShape(6.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text,
+            fontSize = 10.sp,
+            color = if (selected) Panel.Primary else Panel.Muted,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+/** 主按钮：PC 的紫实心（.btn-primary），高 34dp、圆角 8dp、白字 12sp */@Composable
 fun PrimaryButton(
     text: String,
     modifier: Modifier = Modifier,

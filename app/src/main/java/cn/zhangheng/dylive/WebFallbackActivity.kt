@@ -20,7 +20,7 @@ import androidx.core.view.WindowInsetsCompat
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
-import cn.zhangheng.dylive.resolve.DouyinResolver
+import cn.zhangheng.dylive.resolve.Resolvers
 import cn.zhangheng.dylive.service.MonitorService
 
 /**
@@ -96,7 +96,7 @@ class WebFallbackActivity : ComponentActivity() {
                 // 所以这里再问一次 A 路接口：能拿到就换成最高档，拿不到才用页面抓到的这条
                 Thread {
                     val best = runCatching {
-                        kotlinx.coroutines.runBlocking { DouyinResolver.resolve(rid) }
+                        kotlinx.coroutines.runBlocking { Resolvers.resolve(rid) }
                     }.getOrNull()?.streams?.firstOrNull()
                     val pick = best?.url ?: u
                     AppState.captureStreamUrl(rid, pick)
@@ -130,7 +130,7 @@ class WebFallbackActivity : ComponentActivity() {
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
-            userAgentString = DouyinResolver.UA
+            userAgentString = Resolvers.UA
             // 整页铺满屏幕 + 允许双指缩放：桌面版页面不这么设会"字大得离谱、菜单点不到"
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -165,7 +165,8 @@ class WebFallbackActivity : ComponentActivity() {
             }
         }
 
-        web.loadUrl("https://live.douyin.com/$rid")
+        // 按平台拼页面地址：抖音 live.douyin.com/<id>、B站 live.bilibili.com/<id>
+        web.loadUrl(Resolvers.pageUrl(rid))
 
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))

@@ -121,10 +121,17 @@ object UsageReporter {
         val nick = nickHint.trim().ifBlank { if (id.isBlank()) "" else Prefs.cachedNick(id) }
         val detail = when {
             nick.isNotBlank() -> nick
-            id.isNotBlank() -> "房间 $id"
+            id.isNotBlank() -> RoomId.display(id)
             else -> ""
         }
-        val query = if (id.isBlank()) "" else "?rid=$id"
+        // 上报路径里只放纯房间号（B 站另带 platform 标记），别把内部的 `bili:` 前缀带到报表上
+        val query = when {
+            id.isBlank() -> ""
+            RoomId.platform(id) == LivePlatform.BILIBILI ->
+                "?rid=${RoomId.raw(id)}&platform=bilibili"
+
+            else -> "?rid=${RoomId.raw(id)}"
+        }
         submit {
             ensureBase(false)
             send(Kind.MONITOR_START, detail, query)

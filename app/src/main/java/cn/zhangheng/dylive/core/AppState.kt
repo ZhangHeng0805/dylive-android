@@ -79,7 +79,9 @@ object AppState {
      */
     fun logRoom(rid: String, nick: String? = null, msg: String) {
         val name = nick?.takeIf { it.isNotBlank() } ?: Prefs.cachedNick(rid)
-        val who = if (name.isBlank()) "[$rid]" else "[$name-$rid]"
+        // B 站房间带平台标记（bili:21452505 → B站21452505），不然日志里和抖音同号分不清
+        val short = RoomId.display(rid).replace(" ", "")
+        val who = if (name.isBlank()) "[$short]" else "[$name-$short]"
         Log.i("DyLive", "$who $msg")
         val line = "${fmt.format(Date())}  $who  $msg"
         logs.value = (logs.value + line).takeLast(300)

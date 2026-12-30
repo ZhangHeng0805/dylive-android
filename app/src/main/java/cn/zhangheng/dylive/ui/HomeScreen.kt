@@ -76,9 +76,11 @@ import cn.zhangheng.dylive.PlayActivity
 import cn.zhangheng.dylive.SettingsActivity
 import cn.zhangheng.dylive.WebFallbackActivity
 import cn.zhangheng.dylive.core.AppState
+import cn.zhangheng.dylive.core.LivePlatform
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.RoomId
 import cn.zhangheng.dylive.core.RoomInput
 import cn.zhangheng.dylive.core.RoomLauncher
 import cn.zhangheng.dylive.core.RoomProbe
@@ -109,6 +111,9 @@ fun HomeScreen() {
     var showAdd by remember { mutableStateOf(false) }
     // 输入框里放原始内容（房间号 / 链接 / 分享口令都行），提交时再解析成房间号
     var draftInput by remember { mutableStateOf("") }
+    // 这次要加哪个平台：只影响「纯数字房间号」的解释，链接/短链/口令按域名自动判定；
+    // 点「新增」时按当前房间的平台预选，用户手动切过就保留他的选择
+    var addPlatform by remember { mutableStateOf(LivePlatform.DOUYIN) }
     var parsing by remember { mutableStateOf(false) }
     // 解析失败（短链失效、作品链接、网络不通）具体原因，直接显示在对话框里
     var parseError by remember { mutableStateOf("") }
@@ -270,8 +275,9 @@ fun HomeScreen() {
                     ) {
                         // 存储权限 / 电池优化 / 开播提醒都挪进设置页了（顶栏「设置」），这里只留主操作
                         PrimaryButton("＋ 新增直播监听", Modifier.fillMaxWidth()) {
-                            // 已有房间号就预填，方便改成别的直播间
-                            draftInput = rid
+                            // 已有房间号就预填（只填纯号，平台跟着当前房间预选），方便改成别的直播间
+                            draftInput = RoomId.raw(rid)
+                            addPlatform = RoomId.platform(rid)
                             parseError = ""
                             showAdd = true
                         }
@@ -570,8 +576,36 @@ fun HomeScreen() {
                         }
                         Spacer(Modifier.height(10.dp))
                     }
+                    // 平台：抖音 / B站。纯数字房间号两个平台都可能有（比如 12345），所以先选平台，
+                    // 链接/短链/口令则按链接里的域名自动识别，不受这个选择影响
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("平台", fontSize = 11.sp, color = Panel.Text, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.width(8.dp))
+                        PlatformChip("抖音", addPlatform == LivePlatform.DOUYIN) {
+                            addPlatform = LivePlatform.DOUYIN
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        PlatformChip("B站", addPlatform == LivePlatform.BILIBILI) {
+                            addPlatform = LivePlatform.BILIBILI
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            if (addPlatform == LivePlatform.DOUYIN) "抖音直播间" else "B站直播间",
+                            fontSize = 9.sp,
+                            color = Panel.Muted
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "填抖音直播间号，或者直接粘贴抖音直播间链接、v.douyin.com 分享短链、抖音 App 分享口令（一整段带链接的文字），会自动认出房间号。",
+                        when (addPlatform) {
+                            LivePlatform.DOUYIN ->
+                                "填抖音直播间号，或者直接粘贴抖音直播间链接、v.douyin.com 分享短链、" +
+                                    "抖音 App 分享口令（一整段带链接的文字），会自动认出房间号。"
+
+                            LivePlatform.BILIBILI ->
+                                "填B站直播间号，或者直接粘贴 live.bilibili.com 直播间链接、b23.tv 分享短链、" +
+                                    "B站 App 分享文案，会自动认出房间号。"
+                        },
                         fontSize = 12.sp,
                         color = Panel.Muted
                     )
@@ -582,9 +616,20 @@ fun HomeScreen() {
                             draftInput = it.take(600)
                             parseError = ""
                         },
-                        label = { Text("抖音直播间号 / 链接 / 口令") },
+                        label = {
+                            Text(
+                                if (addPlatform == LivePlatform.DOUYIN) "抖音直播间号 / 链接 / 口令"
+                                else "B站直播间号 / 链接 / 短链"
+                            )
+                        },
                         // 空的时候只给说明，不放示例房间号：清空后留一串数字看着像已经填好了
-                        placeholder = { Text("粘贴抖音直播间链接或分享口令，也可以直接输房间号") },
+                        placeholder = {
+                            Text(
+                                if (addPlatform == LivePlatform.DOUYIN)
+                                    "粘贴抖音直播间链接或分享口令，也可以直接输房间号"
+                                else "粘贴B站直播间链接或 b23.tv 短链，也可以直接输房间号"
+                            )
+                        },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
@@ -649,7 +694,9 @@ fun HomeScreen() {
                                     Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            draftInput = r.rid
+                                            // 填纯房间号并把平台切过去：B站记录填 bili:xxx 看着别扭，也难再编辑
+                                            draftInput = RoomId.raw(r.rid)
+                                            addPlatform = RoomId.platform(r.rid)
                                             parseError = ""
                                         }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -669,7 +716,9 @@ fun HomeScreen() {
                                         Text(tag.first, fontSize = 9.sp, color = tag.second)
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    Text(r.rid, fontSize = 10.sp, color = Panel.Muted)
+                                    Text(RoomId.platform(r.rid).label, fontSize = 9.sp, color = Panel.Muted)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(RoomId.raw(r.rid), fontSize = 10.sp, color = Panel.Muted)
                                     // 单条删除：点这一下只删这条记录，不会把它填进输入框
                                     Spacer(Modifier.width(4.dp))
                                     Box(
@@ -680,7 +729,7 @@ fun HomeScreen() {
                                                 Prefs.removeRecent(r.rid)
                                                 Toast.makeText(
                                                     ctx,
-                                                    "已删除最近监听：${r.nick.ifBlank { Prefs.cachedNick(r.rid) }.ifBlank { r.rid }}",
+                                                    "已删除最近监听：${r.nick.ifBlank { Prefs.cachedNick(r.rid) }.ifBlank { RoomId.display(r.rid) }}",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
                                             },
@@ -705,7 +754,11 @@ fun HomeScreen() {
                         // 用户看不到任何原因，比报错更难受
                         if (input.isEmpty()) {
                             parsing = true
-                            parseError = "请先填抖音直播间号，或者粘贴直播间链接、分享口令"
+                            parseError = if (addPlatform == LivePlatform.DOUYIN) {
+                                "请先填抖音直播间号，或者粘贴直播间链接、分享口令"
+                            } else {
+                                "请先填B站直播间号，或者粘贴直播间链接、b23.tv 短链"
+                            }
                             parsing = false
                             return@TextButton
                         }
@@ -714,7 +767,7 @@ fun HomeScreen() {
                             parseError = ""
                             // try/finally 保证解析异常也不会把按钮永久留在「解析中…」
                             val r = try {
-                                RoomInput.parseDetailed(input)
+                                RoomInput.parseDetailed(input, addPlatform)
                             } catch (t: Throwable) {
                                 RoomInput.Result.Fail(
                                     "解析失败：${t.message ?: t.javaClass.simpleName}，也可以直接填纯数字房间号"
@@ -783,7 +836,8 @@ fun HomeScreen() {
             title = { Text("移除这个直播间？") },
             text = {
                 Text(
-                    "${removeRoom.nick.ifBlank { "房间 ${removeRoom.rid}" }}（房间 ${removeRoom.rid}）\n\n" +
+                    "${removeRoom.nick.ifBlank { "房间 ${RoomId.raw(removeRoom.rid)}" }}" +
+                        "（${RoomId.platform(removeRoom.rid).label} ${RoomId.raw(removeRoom.rid)}）\n\n" +
                         "移除后这个房间的监听频率、循环监听、开播自动录制这些设置会一起清掉，" +
                         "录像文件不受影响（仍在归档目录里）。\n" +
                         "想留个记录的话，下次可以不移除，只点「停止监听」。"
@@ -1275,7 +1329,7 @@ private fun HealthOverviewDialog(
                                 Text("●", fontSize = 8.sp, color = rc.dot)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    st.nick.ifBlank { st.rid },
+                                    st.nick.ifBlank { RoomId.raw(st.rid) },
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Panel.Text,
@@ -1297,7 +1351,7 @@ private fun HealthOverviewDialog(
                             // 第二行：房间号 + 直播/录制状态 + 这一间自己的体检时间
                             Text(
                                 buildString {
-                                    append("房间 ${st.rid}")
+                                    append("${RoomId.platform(st.rid).label} ${RoomId.raw(st.rid)}")
                                     if (st.living) append(" · 直播中")
                                     else if (st.monitoring) append(" · 未开播")
                                     if (st.recording) append(" · 录制中")
@@ -1662,10 +1716,16 @@ private fun RoomCard(
                     }
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Tag("抖音", Panel.Sub, Panel.SoftGray, 9)
+                        val plat = RoomId.platform(rid)
+                        // 抖音用面板主色，B 站用它自己的品牌粉，扫一眼就知道这间是哪个站
+                        if (plat == LivePlatform.BILIBILI) {
+                            Tag(plat.label, Color(0xFFFB7299), Color(0xFFFEF0F5), 9)
+                        } else {
+                            Tag(plat.label, Panel.Sub, Panel.SoftGray, 9)
+                        }
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "房间 ${rid.ifBlank { "—" }}",
+                            "房间 ${RoomId.raw(rid).ifBlank { "—" }}",
                             fontSize = 10.sp,
                             color = Panel.Sub,
                             maxLines = 1,
@@ -1990,8 +2050,9 @@ private fun RoomCard(
                     }
                 }
 
-                // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口
-                if (aRouteFailed) {
+                // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口。
+                // B 站不需要这套：它的接口本来就不签名，取不到地址是房间/网络问题，网页也捞不出更好用的流
+                if (aRouteFailed && RoomId.platform(rid) == LivePlatform.DOUYIN) {
                     Spacer(Modifier.height(6.dp))
                     GhostButton(
                         "兜底取流（A 路取不到地址，手动抓一次）",

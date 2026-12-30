@@ -96,7 +96,7 @@ import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.cast.DlnaCaster
 import cn.zhangheng.dylive.cast.HlsCastServer
 import cn.zhangheng.dylive.cast.Renderer
-import cn.zhangheng.dylive.resolve.DouyinResolver
+import cn.zhangheng.dylive.resolve.Resolvers
 import cn.zhangheng.dylive.resolve.StreamOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,11 +237,11 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                 delay(200)
             }
             val ds = DefaultHttpDataSource.Factory()
-                .setUserAgent(DouyinResolver.UA)
+                .setUserAgent(Resolvers.UA)
                 .setTransferListener(transfer)
                 .setDefaultRequestProperties(
                     mapOf(
-                        "Referer" to "https://live.douyin.com/$rid",
+                        "Referer" to Resolvers.referer(rid),
                         "Accept-Language" to "zh-CN,zh;q=0.9"
                     )
                 )
@@ -264,7 +264,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
         loading = true
         error = null
         scope.launch {
-            val r = DouyinResolver.resolve(rid)
+            val r = Resolvers.resolve(rid)
             loading = false
             if (!r.living || r.streams.isEmpty()) {
                 error = r.error ?: "没拿到直播流地址"
@@ -327,8 +327,7 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
         scope.launch(Dispatchers.IO) {
             // 截图单独放「截图」子目录，免得和录像、封面、日志混在一起
             val dir = File(Archive.sessionDir(nickName, rid, at), Archive.SHOT_DIR)
-            val name = "【${Archive.sanitize(nickName.ifBlank { "未知主播" }, 40)}】" +
-                    "抖音直播截帧${Archive.fileTime(at)}.jpg"
+            val name = Archive.shotName(nickName, rid, at) + ".jpg"
             val file = File(dir, name)
             val ok = try {
                 dir.mkdirs()

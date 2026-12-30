@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.RecQuality
+import cn.zhangheng.dylive.core.RoomId
 import cn.zhangheng.dylive.core.UsageReporter
 import cn.zhangheng.dylive.service.MonitorService
 import cn.zhangheng.dylive.ui.Panel
@@ -561,7 +562,12 @@ private fun SettingsScreen(onExit: () -> Unit) {
                             mailTo(ctx, "zhangheng_0805@163.com")
                         }
                         RowDivider()
-                        InfoRow("当前房间", Prefs.webRid.ifBlank { "未添加" }, null) { }
+                        InfoRow(
+                            "当前房间",
+                            Prefs.webRid.ifBlank { "未添加" }
+                                .let { if (it == "未添加") it else "${RoomId.platform(it).label} ${RoomId.raw(it)}" },
+                            null
+                        ) { }
                     }
                 }
             }
