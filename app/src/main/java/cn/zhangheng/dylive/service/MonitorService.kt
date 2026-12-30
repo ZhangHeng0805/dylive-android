@@ -574,8 +574,8 @@ class MonitorService : Service(), SessionHost {
     private fun stopRoom(rid: String) {
         val s = sessions.remove(rid) ?: return
         Prefs.removeWatchingRid(rid)
+        // 收尾日志由 RoomSession.requestStop 自己记一条就够了，这里不再重复
         s.requestStop()
-        AppState.logRoom(rid, msg = "正在停止：等待当前分段封片")
         scope.launch {
             withTimeoutOrNull(30_000) { while (s.isRunning()) delay(200) }
             waitSeals()

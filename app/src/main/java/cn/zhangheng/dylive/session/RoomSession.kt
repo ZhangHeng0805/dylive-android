@@ -315,6 +315,9 @@ class RoomSession(
             return
         }
         running = true
+        // 重新起监听时才算「本场从头看」：上一场在播的痕迹不能带过来，
+        // 否则第一轮探测到仍在播会被当成没开播过，多发一条开播提醒
+        wasLiving = false
         if (withRecord) {
             autoRecBlocked = false
             setRecordWanted(true)
@@ -331,7 +334,8 @@ class RoomSession(
         patch { it.copy(status = "停止中…") }
         log("正在停止：等待当前分段封片")
         clearLiveInfo()
-        wasLiving = false
+        // 这里不能把 wasLiving 清掉：正在飞的那一轮探测回来时，wasLiving 还是 true，
+        // 才不会被当成「刚开播」再发一条开播提醒（之前清掉就踩了这个坑）
         // 只打断读流，让录制协程把这一段 close 掉交给封片，不 cancel 主循环
         cancelActiveCall()
     }
@@ -520,6 +524,9 @@ class RoomSession(
 
             val roundStart = System.currentTimeMillis()
             val r = Resolvers.resolve(rid)
+            // 点「停止监听」时这一轮请求可能还在飞，回来已经是停止之后了：
+            // 结果直接丢掉，别拿它当「刚开播 / 刚下播」去发提醒
+            if (!running) break
             // 这一轮结束：命中与否交给 RiskControl 记窗口 + 清连续分
             RiskControl.finishRound(rid, roundStart)
             // 不管开播没开播，这一轮探测回来的时间就是卡片上的「更新于」
@@ -552,7 +559,7 @@ class RoomSession(
                         )
                     )
                 }
-                if (!wasLiving) {
+                if (!wasLiving && running) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的
                     patch { it.copy(startAt = System.currentTimeMillis()) }
                     // 人数口径两平台不同：抖音给在线/总观看/点赞，哔哩哔哩只有一个人气值，
@@ -598,7 +605,7 @@ class RoomSession(
                 patch { it.copy(living = false, status = "等待开播") }
                 // 上一轮还在播、这一轮明确未开播 = 主播下播，发一次下播提醒。
                 // 网络/风控失败（retryable）不算下播，否则断网一次就误报
-                if (wasLiving && !r.retryable) {
+                if (wasLiving && !r.retryable && running) {
                     wasLiving = false
                     autoRecBlocked = false
                     // 上一场真的结束了：连「要录制」的意图一起清掉，卡片回到和「监听中」一致的
