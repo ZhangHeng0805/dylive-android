@@ -91,7 +91,9 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import cn.zhangheng.dylive.core.AppState
 import cn.zhangheng.dylive.core.Archive
 import cn.zhangheng.dylive.core.Prefs
+import cn.zhangheng.dylive.core.LivePlatform
 import cn.zhangheng.dylive.core.Quality
+import cn.zhangheng.dylive.core.RoomId
 import cn.zhangheng.dylive.core.StreamSpec
 import cn.zhangheng.dylive.cast.DlnaCaster
 import cn.zhangheng.dylive.cast.HlsCastServer
@@ -816,6 +818,15 @@ private fun PlayScreen(rid: String, onClose: () -> Unit) {
                                     RoundedCornerShape(9.dp)
                                 )
                                 .clickable {
+                                    // B 站只给 flv，投屏要 m3u8 中转，用不上就别让人白点一遍
+                                    if (RoomId.platform(rid) == LivePlatform.BILIBILI) {
+                                        Toast.makeText(
+                                            ctx,
+                                            "B 站这边只有 flv 流，电视播不了，投屏用不上",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        return@clickable
+                                    }
                                     showBar = true
                                     qualitySheet = false
                                     castSheet = true

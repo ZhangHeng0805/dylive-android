@@ -11,6 +11,7 @@ import cn.zhangheng.dylive.core.Prefs
 import cn.zhangheng.dylive.core.Quality
 import cn.zhangheng.dylive.core.RecQuality
 import cn.zhangheng.dylive.core.RoomCache
+import cn.zhangheng.dylive.core.RoomId
 import cn.zhangheng.dylive.core.RoomState
 import cn.zhangheng.dylive.core.RiskControl
 import cn.zhangheng.dylive.core.SessionHub
@@ -454,7 +455,7 @@ class RoomSession(
 
     private suspend fun monitorLoop() {
         patch { it.copy(monitoring = true, aRouteFailed = false) }
-        log("开始监听 $rid，探测间隔 ${state().pollSec}s")
+        log("开始监听 ${RoomId.display(rid)}，探测间隔 ${state().pollSec}s")
         Prefs.webRid = rid
         Prefs.pushRecent(rid)
         log(
@@ -554,9 +555,15 @@ class RoomSession(
                 if (!wasLiving) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的
                     patch { it.copy(startAt = System.currentTimeMillis()) }
+                    // 人数口径两平台不同：抖音给在线/总观看/点赞，B 站只有一个人气值，
+                    // 空的那几项干脆不写，省得日志里出现「总观看人数：」
+                    val nums = buildString {
+                        append("在线人数：${r.userCount.ifBlank { "—" }}")
+                        if (r.totalUser.isNotBlank()) append("，总观看人数：${r.totalUser}")
+                        if (r.likeCount > 0) append("，点赞数：${r.likeCount}")
+                    }
                     log(
-                        "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ " +
-                            "在线人数：${r.userCount}，点赞数：${r.likeCount}，总观看人数：${r.totalUser}"
+                        "开播：${r.nickName.ifBlank { "无昵称" }} ｜ ${r.title.take(30)} ｜ $nums"
                     )
                     host.onEvent(true, rid)
                 }
@@ -905,7 +912,7 @@ class RoomSession(
 
             val call = Http.mediaClient.newCall(req)
             activeCall = call
-            Log.i("DyLive", "[$rid] 拉流 ${opt.quality} hls=${opt.isHls} ${opt.url.substringAfter("//").take(70)}")
+            Log.i("DyLive", "[${RoomId.display(rid).replace(" ", "")}] 拉流 ${opt.quality} hls=${opt.isHls} ${opt.url.substringAfter("//").take(70)}")
             var reason = StopReason.NETWORK_ERROR
             // 本段起算点：本场已录时长 = 之前各段的 recAccMs + 这一段写了多久
             val recBase = recAccMs

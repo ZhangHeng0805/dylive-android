@@ -533,7 +533,7 @@ fun HomeScreen() {
         when {
             prev.isBlank() -> AppState.log("新增监听：$id")
             prev == id -> AppState.log("监听直播间未变：$id")
-            else -> AppState.log("切换直播间：$from → $id")
+            else -> AppState.log("切换直播间：$from → ${RoomId.display(id)}")
         }
         if (prev == id && prev.isNotBlank()) {
             Toast.makeText(ctx, "已经是这个直播间，已重新开始监听", Toast.LENGTH_SHORT).show()
@@ -1552,9 +1552,9 @@ private fun PanelHeader(
                 Text(
                     // 窄屏（手机竖持）放不下「· 每 N 秒刷新」，那句在卡片上已经有了
                     if (LocalConfiguration.current.screenWidthDp < 420) {
-                        "实时监控抖音直播状态与录制信息"
+                        "实时监控抖音 / B站直播状态与录制信息"
                     } else {
-                        "实时监控抖音直播状态与录制信息 · 每 $pollSec 秒刷新"
+                        "实时监控抖音 / B站直播状态与录制信息 · 每 $pollSec 秒刷新"
                     },
                     fontSize = 9.sp,
                     color = Panel.Muted,
