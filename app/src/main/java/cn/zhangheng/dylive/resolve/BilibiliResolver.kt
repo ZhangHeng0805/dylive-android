@@ -11,7 +11,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * B 站直播解析。
+ * 哔哩哔哩直播解析。
  *
  * 走的是**免签名**的老接口（游客态纯 HTTP，不需要 wbi / buvid3）：
  *  1. `room/v1/Room/get_info?room_id=` —— 开播状态、标题、封面、人气
@@ -45,7 +45,7 @@ object BilibiliResolver {
 
     suspend fun resolve(roomId: String): ResolveResult = withContext(Dispatchers.IO) {
         val info = fetchInfo(roomId)
-            ?: return@withContext fail("B站接口请求失败", retryable = true)
+            ?: return@withContext fail("哔哩哔哩接口请求失败", retryable = true)
         info.error?.let { return@withContext fail(it, info.retryable) }
 
         val anchor = fetchAnchor(roomId)
@@ -104,19 +104,19 @@ object BilibiliResolver {
                 RiskControl.record(
                     RoomId.of(LivePlatform.BILIBILI, roomId),
                     RiskControl.Kind.HTTP_BLOCKED,
-                    "B站接口 code=$code"
+                    "哔哩哔哩接口 code=$code"
                 )
             }
             return RoomInfo(
                 false, "", "", "", 0L,
-                if (risk) "被B站风控（code=$code），稍后会自动重试"
-                else "B站接口 code=$code（房间号是否写错？）",
+                if (risk) "被哔哩哔哩风控（code=$code），稍后会自动重试"
+                else "哔哩哔哩接口 code=$code（房间号是否写错？）",
                 retryable = risk
             )
         }
 
         val d = root.optJSONObject("data")
-            ?: return RoomInfo(false, "", "", "", 0L, "B站接口无 data", true)
+            ?: return RoomInfo(false, "", "", "", 0L, "哔哩哔哩接口无 data", true)
 
         val status = d.optInt("live_status", 0)
         val title = d.optString("title", "")

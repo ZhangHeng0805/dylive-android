@@ -576,7 +576,7 @@ fun HomeScreen() {
                         }
                         Spacer(Modifier.height(10.dp))
                     }
-                    // 平台：抖音 / B站。纯数字房间号两个平台都可能有（比如 12345），所以先选平台，
+                    // 平台：抖音 / 哔哩哔哩。纯数字房间号两个平台都可能有（比如 12345），所以先选平台，
                     // 链接/短链/口令则按链接里的域名自动识别，不受这个选择影响
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("平台", fontSize = 11.sp, color = Panel.Text, fontWeight = FontWeight.Medium)
@@ -585,12 +585,12 @@ fun HomeScreen() {
                             addPlatform = LivePlatform.DOUYIN
                         }
                         Spacer(Modifier.width(6.dp))
-                        PlatformChip("B站", addPlatform == LivePlatform.BILIBILI) {
+                        PlatformChip("哔哩哔哩", addPlatform == LivePlatform.BILIBILI) {
                             addPlatform = LivePlatform.BILIBILI
                         }
                         Spacer(Modifier.weight(1f))
                         Text(
-                            if (addPlatform == LivePlatform.DOUYIN) "抖音直播间" else "B站直播间",
+                            if (addPlatform == LivePlatform.DOUYIN) "抖音直播间" else "哔哩哔哩直播间",
                             fontSize = 9.sp,
                             color = Panel.Muted
                         )
@@ -603,8 +603,8 @@ fun HomeScreen() {
                                     "抖音 App 分享口令（一整段带链接的文字），会自动认出房间号。"
 
                             LivePlatform.BILIBILI ->
-                                "填B站直播间号，或者直接粘贴 live.bilibili.com 直播间链接、b23.tv 分享短链、" +
-                                    "B站 App 分享文案，会自动认出房间号。"
+                                "填哔哩哔哩直播间号，或者直接粘贴 live.bilibili.com 直播间链接、b23.tv 分享短链、" +
+                                    "哔哩哔哩 App 分享文案，会自动认出房间号。"
                         },
                         fontSize = 12.sp,
                         color = Panel.Muted
@@ -619,7 +619,7 @@ fun HomeScreen() {
                         label = {
                             Text(
                                 if (addPlatform == LivePlatform.DOUYIN) "抖音直播间号 / 链接 / 口令"
-                                else "B站直播间号 / 链接 / 短链"
+                                else "哔哩哔哩直播间号 / 链接 / 短链"
                             )
                         },
                         // 空的时候只给说明，不放示例房间号：清空后留一串数字看着像已经填好了
@@ -627,7 +627,7 @@ fun HomeScreen() {
                             Text(
                                 if (addPlatform == LivePlatform.DOUYIN)
                                     "粘贴抖音直播间链接或分享口令，也可以直接输房间号"
-                                else "粘贴B站直播间链接或 b23.tv 短链，也可以直接输房间号"
+                                else "粘贴哔哩哔哩直播间链接或 b23.tv 短链，也可以直接输房间号"
                             )
                         },
                         minLines = 2,
@@ -694,7 +694,7 @@ fun HomeScreen() {
                                     Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            // 填纯房间号并把平台切过去：B站记录填 bili:xxx 看着别扭，也难再编辑
+                                            // 填纯房间号并把平台切过去：哔哩哔哩记录填 bili:xxx 看着别扭，也难再编辑
                                             draftInput = RoomId.raw(r.rid)
                                             addPlatform = RoomId.platform(r.rid)
                                             parseError = ""
@@ -757,7 +757,7 @@ fun HomeScreen() {
                             parseError = if (addPlatform == LivePlatform.DOUYIN) {
                                 "请先填抖音直播间号，或者粘贴直播间链接、分享口令"
                             } else {
-                                "请先填B站直播间号，或者粘贴直播间链接、b23.tv 短链"
+                                "请先填哔哩哔哩直播间号，或者粘贴直播间链接、b23.tv 短链"
                             }
                             parsing = false
                             return@TextButton
@@ -1552,9 +1552,9 @@ private fun PanelHeader(
                 Text(
                     // 窄屏（手机竖持）放不下「· 每 N 秒刷新」，那句在卡片上已经有了
                     if (LocalConfiguration.current.screenWidthDp < 420) {
-                        "实时监控抖音 / B站直播状态与录制信息"
+                        "实时监控抖音 / 哔哩哔哩直播状态与录制信息"
                     } else {
-                        "实时监控抖音 / B站直播状态与录制信息 · 每 $pollSec 秒刷新"
+                        "实时监控抖音 / 哔哩哔哩直播状态与录制信息 · 每 $pollSec 秒刷新"
                     },
                     fontSize = 9.sp,
                     color = Panel.Muted,
@@ -1717,7 +1717,7 @@ private fun RoomCard(
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val plat = RoomId.platform(rid)
-                        // 抖音用面板主色，B 站用它自己的品牌粉，扫一眼就知道这间是哪个站
+                        // 抖音用面板主色，哔哩哔哩用它自己的品牌粉，扫一眼就知道这间是哪个站
                         if (plat == LivePlatform.BILIBILI) {
                             Tag(plat.label, Color(0xFFFB7299), Color(0xFFFEF0F5), 9)
                         } else {
@@ -2051,7 +2051,7 @@ private fun RoomCard(
                 }
 
                 // 只有 A 路（纯 HTTP 接口）取流失败时才在卡片上露出兜底入口。
-                // B 站不需要这套：它的接口本来就不签名，取不到地址是房间/网络问题，网页也捞不出更好用的流
+                // 哔哩哔哩不需要这套：它的接口本来就不签名，取不到地址是房间/网络问题，网页也捞不出更好用的流
                 if (aRouteFailed && RoomId.platform(rid) == LivePlatform.DOUYIN) {
                     Spacer(Modifier.height(6.dp))
                     GhostButton(

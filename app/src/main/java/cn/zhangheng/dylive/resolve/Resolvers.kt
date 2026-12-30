@@ -11,7 +11,7 @@ import cn.zhangheng.dylive.core.RoomId
  */
 object Resolvers {
 
-    /** 两个平台共用一个桌面 Chrome UA；B 站 CDN 与抖音接口都认它 */
+    /** 两个平台共用一个桌面 Chrome UA；哔哩哔哩 CDN 与抖音接口都认它 */
     const val UA: String = DouyinResolver.UA
 
     suspend fun resolve(rid: String): ResolveResult = when (RoomId.platform(rid)) {
@@ -19,7 +19,7 @@ object Resolvers {
         LivePlatform.BILIBILI -> BilibiliResolver.resolve(RoomId.raw(rid))
     }
 
-    /** 拉流/取图要带的 Referer：抖音是站点根，B 站是具体房间页（不带会被 CDN 拦） */
+    /** 拉流/取图要带的 Referer：抖音是站点根，哔哩哔哩是具体房间页（不带会被 CDN 拦） */
     fun referer(rid: String): String = when (RoomId.platform(rid)) {
         LivePlatform.DOUYIN -> DouyinResolver.REFERER
         LivePlatform.BILIBILI -> BilibiliResolver.referer(RoomId.raw(rid))

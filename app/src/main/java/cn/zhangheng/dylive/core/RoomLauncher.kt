@@ -12,7 +12,7 @@ import cn.zhangheng.dylive.resolve.BilibiliResolver
  * 抖音普通版和极速版都注册了 `snssdk1128://` 这层 scheme，用 webview 入口带上直播间网址，
  * 客户端会自己落到「直播」页，比直接拼内部 room_id 稳（内部 id 和 web_rid 不是一个数）。
  *
- * B 站客户端注册的是 `bilibili://live/<room_id>`，直接就是直播间页；没装就开 live.bilibili.com。
+ * 哔哩哔哩客户端注册的是 `bilibili://live/<room_id>`，直接就是直播间页；没装就开 live.bilibili.com。
  */
 object RoomLauncher {
     private const val PKG_DOUYIN = "com.ss.android.ugc.aweme"
@@ -54,7 +54,7 @@ object RoomLauncher {
     private fun openBilibili(ctx: Context, roomId: String) {
         val web = BilibiliResolver.pageUrl(roomId)
 
-        // 1) 装了 B 站客户端：bilibili://live/<room_id> 直达直播间
+        // 1) 装了 哔哩哔哩客户端：bilibili://live/<room_id> 直达直播间
         if (installed(ctx, PKG_BILI)) {
             val deeplink = "bilibili://live/$roomId"
             if (start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(deeplink)).setPackage(PKG_BILI))) return

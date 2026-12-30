@@ -15,7 +15,7 @@ import okhttp3.Request
  *  3. 分享短链：https://v.douyin.com/xxxxxx/
  *  4. App 分享口令（一整段中文夹着短链）：「7- #直播 某某的直播间 https://v.douyin.com/xxx …」
  *
- * B 站（room_id）支持：
+ * 哔哩哔哩（room_id）支持：
  *  1. `bili:21452505`、纯房间号（对话框里把平台切到「B站」）
  *  2. 直播间链接：https://live.bilibili.com/21452505（含 /blanc/ 无号直播）
  *  3. 分享短链：https://b23.tv/xxxxxx
@@ -51,23 +51,23 @@ object RoomInput {
 
     private val bareRidRe = Regex("""^\d{6,20}$""")
 
-    /** B 站：bili:21452505 / live.bilibili.com/21452505 / live.bilibili.com/blanc/21452505 */
+    /** 哔哩哔哩：bili:21452505 / live.bilibili.com/21452505 / live.bilibili.com/blanc/21452505 */
     private val biliPrefixRe = Regex("""^bili:(\d{3,12})$""", RegexOption.IGNORE_CASE)
     private val biliLiveRe =
         Regex("""live\.bilibili\.com/(?:[a-zA-Z]+/)?(\d{3,12})""", RegexOption.IGNORE_CASE)
 
-    /** B 站短链 b23.tv/xxxx（分享出来的都是这个） */
+    /** 哔哩哔哩短链 b23.tv/xxxx（分享出来的都是这个） */
     private val biliShortRe = Regex("""b23\.tv/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
 
-    /** B 站页面 / 接口里的 room_id 字段 */
+    /** 哔哩哔哩页面 / 接口里的 room_id 字段 */
     private val biliRoomFieldRe = Regex("""room_?id["'\s:=]+(\d{3,12})""", RegexOption.IGNORE_CASE)
 
-    /** B 站作品页（视频/专栏），不是直播间 */
+    /** 哔哩哔哩作品页（视频/专栏），不是直播间 */
     private val biliVideoRe = Regex("""bilibili\.com/(video|read|bangumi|cheese)/""", RegexOption.IGNORE_CASE)
 
     private const val TIP =
         "没认出直播间号。可以直接填纯数字房间号；也可以复制直播间链接（抖音 live.douyin.com/…、" +
-            "B站 live.bilibili.com/… 或 b23.tv 短链）粘进来"
+            "哔哩哔哩 live.bilibili.com/… 或 b23.tv 短链）粘进来"
 
     /** 只要房间号，失败返回 null（老的调用方用这个） */
     suspend fun parse(raw: String): String? = when (val r = parseDetailed(raw)) {
@@ -94,7 +94,7 @@ object RoomInput {
         // 1) 纯数字：按用户选的平台
         if (bareRidRe.matches(text)) return@withContext Result.Ok(RoomId.of(platform, text))
 
-        // 2) 直接是 B 站直播间链接（含 /blanc/ 这种无号直播）
+        // 2) 直接是 哔哩哔哩直播间链接（含 /blanc/ 这种无号直播）
         biliLiveRe.find(text)?.let {
             return@withContext Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
         }
@@ -114,7 +114,7 @@ object RoomInput {
         // 4) 已经是抖音直播间链接
         liveRidRe.find(url)?.let { return@withContext Result.Ok(it.groupValues[1]) }
 
-        // 5) B 站链接 / 短链
+        // 5) 哔哩哔哩链接 / 短链
         if (biliUrl != null) return@withContext resolveBilibiliLink(biliUrl)
 
         // 6) 抖音短链 / 别的抖音链接：跟重定向，再从最终地址、页面、reflow 接口里找
@@ -139,9 +139,9 @@ object RoomInput {
                 biliLiveRe.find(finalUrl)?.let {
                     return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
                 }
-                // 短链落在 B 站首页/作品页：不是直播间
+                // 短链落在哔哩哔哩首页/作品页：不是直播间
                 if (biliVideoRe.containsMatchIn(finalUrl)) {
-                    return Result.Fail("这是 B 站视频/番剧的链接，不是直播间。请在直播间点「分享 → 复制链接」再粘贴")
+                    return Result.Fail("这是哔哩哔哩视频/番剧的链接，不是直播间。请在直播间点「分享 → 复制链接」再粘贴")
                 }
 
                 val body = resp.body?.string().orEmpty()
@@ -154,7 +154,7 @@ object RoomInput {
                     return Result.Ok(RoomId.of(LivePlatform.BILIBILI, it.groupValues[1]))
                 }
                 Result.Fail(
-                    "这个 B 站链接能打开，但没认出直播间号。" +
+                    "这个哔哩哔哩链接能打开，但没认出直播间号。" +
                         "可以直接填 live.bilibili.com/ 后面那串数字"
                 )
             }

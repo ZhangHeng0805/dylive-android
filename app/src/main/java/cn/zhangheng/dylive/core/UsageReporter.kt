@@ -124,7 +124,7 @@ object UsageReporter {
             id.isNotBlank() -> RoomId.display(id)
             else -> ""
         }
-        // 上报路径里只放纯房间号（B 站另带 platform 标记），别把内部的 `bili:` 前缀带到报表上
+        // 上报路径里只放纯房间号（哔哩哔哩另带 platform 标记），别把内部的 `bili:` 前缀带到报表上
         val query = when {
             id.isBlank() -> ""
             RoomId.platform(id) == LivePlatform.BILIBILI ->

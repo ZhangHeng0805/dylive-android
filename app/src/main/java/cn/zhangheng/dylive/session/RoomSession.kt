@@ -555,7 +555,7 @@ class RoomSession(
                 if (!wasLiving) {
                     // 本场开播时间：只监听不录制时卡片的「开始时间」也不会是空的
                     patch { it.copy(startAt = System.currentTimeMillis()) }
-                    // 人数口径两平台不同：抖音给在线/总观看/点赞，B 站只有一个人气值，
+                    // 人数口径两平台不同：抖音给在线/总观看/点赞，哔哩哔哩只有一个人气值，
                     // 空的那几项干脆不写，省得日志里出现「总观看人数：」
                     val nums = buildString {
                         append("在线人数：${r.userCount.ifBlank { "—" }}")
