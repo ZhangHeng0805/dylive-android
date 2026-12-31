@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DyLiveRecorder"
+rootProject.name = "LiveMonitoringRecordingAndroid"
 include(":app")

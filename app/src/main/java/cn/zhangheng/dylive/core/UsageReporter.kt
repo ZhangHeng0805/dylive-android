@@ -391,7 +391,7 @@ object UsageReporter {
      * （曾经写成「直播监听工具-Android/1.0.0」，结果连 config.json 都拉不下来）。
      * 中文显示名只放在请求体的 `bs` 里，那是 JSON，不受限制。
      */
-    private fun ua(): String = "dylive-android/${versionName()} (Android ${ascii(Build.VERSION.RELEASE)}; " +
+    private fun ua(): String = "LiveMonitoringRecordingAndroid/${versionName()} (Android ${ascii(Build.VERSION.RELEASE)}; " +
         "${ascii(Build.MANUFACTURER)} ${ascii(Build.MODEL)})"
 
     /** 把可能带中文的机型字段滤成 ASCII，免得 header 再次被拒 */

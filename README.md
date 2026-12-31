@@ -5,10 +5,12 @@
 桌面图标叫「直播监听工具」，App 内页头是「星曦向荣直播监听面板」，与 PC 端保持一致。
 
 PC 端开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
+安卓版开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecordingAndroid>
 
 | 项      | 值                                        |
 | ------ | ---------------------------------------- |
-| 包名     | `cn.zhangheng.dylive`                    |
+| 工程/仓库  | `LiveMonitoringRecordingAndroid`（Gradle 工程名同名） |
+| 包名     | `cn.zhangheng.dylive`（历史名，不改：改了就是另一个 App，已装用户升不上去、设置与监听列表全丢） |
 | 版本     | 1.3.0（versionCode 130）                   |
 | 平台     | 抖音直播间（`live.douyin.com`）+ 哔哩哔哩直播间（`live.bilibili.com`） |
 | 系统要求   | Android 10 及以上（minSdk 29 / targetSdk 36 / compileSdk 36） |
