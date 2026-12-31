@@ -25,13 +25,23 @@
         android:maxSdkVersion="29" />
 
 
-    <!-- 「进入直播间」要能看见抖音客户端：Android 11+ 不声明 queries 就查不到也唤不起 -->
+    <!-- 「进入直播间」要能看见客户端：Android 11+ 不声明 queries 就查不到也唤不起 -->
     <queries>
         <package android:name="com.ss.android.ugc.aweme" />
         <package android:name="com.ss.android.ugc.aweme.lite" />
+        <package android:name="tv.danmaku.bili" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
+        </intent>
+        <!-- 客户端自己的 scheme 也要声明，否则只能靠系统把网页链接转给 App -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="bilibili" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="snssdk1128" />
         </intent>
     </queries>
 
