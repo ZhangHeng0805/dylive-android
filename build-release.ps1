@@ -8,7 +8,7 @@
     .\build-release.ps1 -Bump 121              # 顺便把 versionCode 改成 121 再打包
     或者直接双击 build-release.bat
 
-  第一次运行会自动生成固定签名（keystore\dylive-release.jks + keystore.properties，都不入库），
+  第一次运行会自动生成固定签名（keystore\livemonitor-release.jks + keystore.properties，都不入库），
   之后所有正式包都用同一把证书，能互相覆盖升级。
   兼容 Windows PowerShell 5.1 与 PowerShell 7。
   产物：app\build\outputs\apk\release\app-release.apk，另复制一份到 dist\
@@ -26,10 +26,10 @@ $ErrorActionPreference = 'Continue'
 $root      = $PSScriptRoot
 $apkPath   = Join-Path $root 'app\build\outputs\apk\release\app-release.apk'
 $distDir   = Join-Path $root 'dist'
-$pkg       = 'cn.zhangheng.dylive'
-$alias     = 'dylive'
+$pkg       = 'cn.zhangheng.livemonitor'
+$alias     = 'livemonitor'
 $ksDir     = Join-Path $root 'keystore'
-$ksFile    = Join-Path $ksDir 'dylive-release.jks'
+$ksFile    = Join-Path $ksDir 'livemonitor-release.jks'
 $propsFile = Join-Path $root 'keystore.properties'
 Set-Location -LiteralPath $root
 
@@ -169,7 +169,7 @@ if (-not (Test-Path -LiteralPath $ksFile) -or -not (Test-Path -LiteralPath $prop
         Die "生成签名失败（keytool exit $($r.ExitCode)）"
     }
     $props = @(
-        'storeFile=keystore/dylive-release.jks',
+        'storeFile=keystore/livemonitor-release.jks',
         "storePassword=$StorePassword",
         "keyAlias=$alias",
         "keyPassword=$keyPassword"
@@ -298,7 +298,7 @@ if ($r.ExitCode -ne 0) {
 
 手机上装的是另一把证书打的包（多半是 debug 版），签名冲突装不上。
 正式版换签名后必须卸载旧版才能装，注意这会清掉 App 里的设置和监听列表：
-  adb -s <设备> uninstall cn.zhangheng.dylive
+  adb -s <设备> uninstall cn.zhangheng.livemonitor
 不想清数据就别装正式版，继续用 debug 版测试。
 '@ -ForegroundColor Yellow
     }

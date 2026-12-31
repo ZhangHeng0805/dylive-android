@@ -10,7 +10,7 @@ PC 端开源仓库：<https://github.com/ZhangHeng0805/LiveMonitoringRecording>
 | 项      | 值                                        |
 | ------ | ---------------------------------------- |
 | 工程/仓库  | `LiveMonitoringRecordingAndroid`（Gradle 工程名同名） |
-| 包名     | `cn.zhangheng.dylive`（历史名，不改：改了就是另一个 App，已装用户升不上去、设置与监听列表全丢） |
+| 包名     | `cn.zhangheng.livemonitor`（1.3.0 起由 `cn.zhangheng.dylive` 更名，从旧版升级需先卸载一次：包名变了系统不认成同一个 App，设置与监听列表会丢，公共 Download 里的录像不受影响） |
 | 版本     | 1.3.0（versionCode 130）                   |
 | 平台     | 抖音直播间（`live.douyin.com`）+ 哔哩哔哩直播间（`live.bilibili.com`） |
 | 系统要求   | Android 10 及以上（minSdk 29 / targetSdk 36 / compileSdk 36） |
@@ -257,7 +257,7 @@ A 路取流失败时，对应卡片上会额外出现「兜底取流（A 路取�
 【星曦向荣】直播监听工具/哔哩哔哩/哔哩哔哩王者荣耀赛事[21144080]/2026-12-27/【哔哩哔哩王者荣耀赛事】哔哩哔哩直播录制2026-12-27 21-30-05[…].mp4
 ```
 
-- 没给「所有文件访问」时退回 `Android/data/cn.zhangheng.dylive/files/【星曦向荣】直播监听工具/…`，照样能录，不因为权限丢场。
+- 没给「所有文件访问」时退回 `Android/data/cn.zhangheng.livemonitor/files/【星曦向荣】直播监听工具/…`，照样能录，不因为权限丢场。
 - 主播名、标题里的非法字符会替换成下划线，长度截断，保证文件名在任何系统上都能用。
 
 ---
@@ -373,7 +373,7 @@ PC 端挂在 cpolar 隧道后面，域名重启就换，所以只认 GitHub Page
 - 状态来源全在内存里喂进来：`MonitorService` 每轮探测调 `noteRefreshOk/noteRefreshFail`、每段开始调 `noteSegmentStart`、段以断流结束时调 `noteRecordError`；其余（是否开播、录制开关、本场已写字节）直接读 `AppState`，磁盘剩余读 `Archive.root().usableSpace`。
 - 停滞判定用「本场累计字节 + 段起始时间」建立基线：换段/换画质/重连都算新的一路，不会因为切段把累计值当增长而漏判。
 - 自动重启录制不改主循环结构：置一个 `healthRestart` 标志并 `activeCall.cancel()`，段循环看到标志就按「不占重连次数」处理，重取地址后 `continue`；已录内容照常封片。
-- 告警出口：写 `AppState.log`（同时也进 logcat 的 `DyLive`），警告/严重再发一条走「无声」渠道的通知（新 id，避免被当成更新）。关掉「告警发通知」就只剩日志。
+- 告警出口：写 `AppState.log`（同时也进 logcat 的 `LiveMonitor`），警告/严重再发一条走「无声」渠道的通知（新 id，避免被当成更新）。关掉「告警发通知」就只剩日志。
 - 界面出口：`HealthMonitor.snapshot`（`StateFlow<Snapshot?>`）在每轮体检末尾发布，`Snapshot` 里带 level / summary / 每项检查的短状态与明细，字段口径对着 PC 端 `index.js` 的 `buildHealthView`。
   - 首页分区标题的健康胶囊读「所有房间」的汇总（`healthChipOf`），卡片底部健康条读各自房间的快照，两处点开都是同一个「健康总览」弹窗：一个弹窗列全部房间，点一行展开该房间的检查明细（自绘 `Dialog` 而不是 `AlertDialog`，避免 M3 的最小高度留白）。
   - 未开始监听时快照置空，界面显示「未开始监听」而不是上一场的结论；设置里关掉总开关会立刻 `publishNow()` 换成「检查未启用」的全灰快照，不用等下一个 15 秒。
@@ -451,12 +451,12 @@ $env:JAVA_HOME = 'E:\Program Files\Android\Android Studio\jbr'
 
 脚本做四件事：切到 JDK 17+（本机 `JAVA_HOME` 默认指向 jdk8，脚本会自动改用 Android Studio 的 jbr）→ 打包 `assembleRelease` → 打印 APK 路径 / 版本 / 大小 / SHA256 / 签名 SHA1（和固定证书不一致会红字告警）→ 复制一份到 `dist\【星曦向荣】直播监听-v<版本>.apk`。
 
-**固定签名**：第一次运行会自动生成 `keystore\dylive-release.jks` 与 `keystore.properties`（密码在里面），都已进 `.gitignore`，不会提交。以后每一版都用这把证书，能互相覆盖升级；**换了证书老用户就装不上新版**，别删这个目录，换机器时把整个 `keystore\` 拷过去。
+**固定签名**：第一次运行会自动生成 `keystore\livemonitor-release.jks` 与 `keystore.properties`（密码在里面），都已进 `.gitignore`，不会提交。以后每一版都用这把证书，能互相覆盖升级；**换了证书老用户就装不上新版**，别删这个目录，换机器时把整个 `keystore\` 拷过去。
 
 **密码不放仓库**：脚本里没有任何明文密码，运行时先读 `keystore.properties` 的 `storePassword` / `keyPassword`，读不到才提示输入（也可以 `-StorePassword` 临时传）。万一密码被截图、日志或旧提交泄出去，用下面这条换掉即可——只改密码，证书和私钥不动，签名 SHA1 不变，已装的用户照样能覆盖升级：
 
 ```powershell
-keytool -storepasswd -keystore keystore\dylive-release.jks -storepass <旧密码> -new <新密码>
+keytool -storepasswd -keystore keystore\livemonitor-release.jks -storepass <旧密码> -new <新密码>
 # 同步改 keystore.properties 里的 storePassword / keyPassword 两行
 ```
 
@@ -485,7 +485,7 @@ keytool -storepasswd -keystore keystore\dylive-release.jks -storepass <旧密码
 ---
 
 | 2026-12-30 | 小米 PadPro（Android 11 / API 30）       | 多平台（哔哩哔哩）实测：同一份卡片列表里抖音两个房间与哔哩哔哩房间混排，哔哩哔哩卡带 #FB7299 平台标签、房间号只显示纯数字；新增 21144080（哔哩哔哩王者荣耀赛事）后日志 开始监听哔哩哔哩 21144080 → [哔哩哔哩王者荣耀赛事-哔哩哔哩21144080] 开播：…｜在线人数：1798万，开播提醒（响铃+震动）与自动录制同时触发，开始第 1 段：高清 / 拉流 高清 hls=false / HTTP 200 ct=video/x-flv / 封面已保存；卡片实时 已录制 00:10 ｜ 2.0 MB ｜ 30fps ｜ 1627 kbps、保存路径落到 …/哔哩哔哩/哔哩哔哩王者荣耀赛事[21144080]/2026-12-30；纯享播放顶部 高清 ｜ 854x480 · 30fps · H.264 · 1510 kbps · AAC 48.0kHz 立体声、清晰度上拉只有一档（游客态被降到 150 高清）、截帧落 …/2026-12-30/截图/ 并登记相册；停止录制 2 秒内 已封片 …mp4（43MB），flv 已删、mp4 45,613,297 字节交给系统播放器 com.android.gallery3d.app.MovieActivity 正常播放（画面非黑）；未装哔哩哔哩客户端时「进入直播间」走系统浏览器打开 live.bilibili.com/h5/<id> 可播；「打开录像目录」直达当日目录，截图/ 文件夹与 flv/mp4/log/封面 图标分类正常；下播瞬间卡片自动收成紧凑卡、复播后回到「直播房间」组首位 |
-| 2026-12-31 | Redmi K70 Ultra（Android 17 / API 37） | 进入直播间（哔哩哔哩）：<queries> 未声明包名时 installed=false，「先找客户端」静默跳过（靠 App Links 落进客户端属侥幸）；补 	v.danmaku.bili + ilibili/snssdk1128 scheme 后点卡片「进入直播间」日志 进入直播间：哔哩哔哩客户端 installed=true，前台应用直接变 	v.danmaku.bili/…LiveRoomActivityV3，无「打开方式」弹窗；浏览器分支改为默认浏览器优先 + 指定包名启动 |
+| 2026-12-31 | Redmi K70 Ultra（Android 17 / API 37） | 进入直播间（哔哩哔哩）：queries 未声明包名时 installed=false，「先找客户端」静默跳过（靠 App Links 落进客户端属侥幸）；补 tv.danmaku.bili 与 bilibili、snssdk1128 两个 scheme 后点卡片「进入直播间」，日志 进入直播间：哔哩哔哩客户端 installed=true，前台直接变 tv.danmaku.bili/…LiveRoomActivityV3，无「打开方式」弹窗；浏览器分支改为默认浏览器优先 + 指定包名启动。同日把项目名统一为 LiveMonitoringRecordingAndroid：工程目录、rootProject.name、包名（cn.zhangheng.dylive → cn.zhangheng.livemonitor）、日志 tag（DyLive → LiveMonitor）、主题名、签名文件名与别名、上报 UA 全部同步；K70 上卸载旧包后新包装好，首页「星曦向荣直播监听面板」与设置页均正常，日志 tag 已是 LiveMonitor |
 ## 十二、变更记录
 
 > 下面括号里的 1.1–1.5 是开发阶段的内部迭代号，对外发版号以上面的版本表与 GitHub Release 为准（当前 1.3.0）。

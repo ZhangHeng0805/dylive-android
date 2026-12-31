@@ -53,7 +53,7 @@
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.DyLive">
+        android:theme="@style/Theme.LiveMonitor">
 
         <activity
             android:name=".MainActivity"
@@ -85,7 +85,7 @@
             android:name=".PlayActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
             android:exported="false"
-            android:theme="@style/Theme.DyLive" />
+            android:theme="@style/Theme.LiveMonitor" />
 
         <service
             android:name=".service.MonitorService"

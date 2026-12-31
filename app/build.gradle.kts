@@ -14,12 +14,12 @@ val signProps = Properties().apply {
 val releaseStore = signProps.getProperty("storeFile")?.let { rootProject.file(it) }
 
 android {
-    namespace = "cn.zhangheng.dylive"
+    namespace = "cn.zhangheng.livemonitor"
     compileSdk = 36
     buildToolsVersion = "36.1.0"
 
     defaultConfig {
-        applicationId = "cn.zhangheng.dylive"
+        applicationId = "cn.zhangheng.livemonitor"
         minSdk = 29
         targetSdk = 36
         versionCode = 130
